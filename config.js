@@ -17,8 +17,8 @@ window.VACATION_PORTAL_CONFIG = {
   // Sheets-authoritative in alpha2.28 while an authenticated Supabase shadow
   // read verifies the parent record needed by the later Payments migration.
   // Transitional reads verify a fresh Sheet manifest before using Supabase.
-  paymentShadowWrite: {dependencies:true, previewBadge:true, enabled:true, sourceTripLegacyId:'TRIP-2027-TN'},
-  budgetShadowWrite: {previewBadge:true, enabled:true, sourceTripLegacyId:'TRIP-2027-TN'},
+  paymentShadowWrite: {enabled:true, previewBadge:true, dependencies:true, sourceTripLegacyId:'TRIP-2027-TN'},
+  budgetShadowWrite: {enabled:true, previewBadge:true, sourceTripLegacyId:'TRIP-2027-TN'},
   paymentsBudgetRead: {previewBadge:true, read:true, sourceTripLegacyId:'TRIP-2027-TN'},
 
   supabaseDomains: {

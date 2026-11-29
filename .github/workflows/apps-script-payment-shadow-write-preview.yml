@@ -74,6 +74,7 @@ jobs:
           node --check supabase-rentals-shadow-bridge.js
           node --check preview-auth-gate.js
           node tests/payments_budget_preflight.test.js
+          node tests/financial_dependency_source.test.js
           node tests/payments_budget_shadow_seed.test.js
           node tests/payments_budget_shadow_runtime.test.js
           node tests/payments_budget_primary_read.test.js
