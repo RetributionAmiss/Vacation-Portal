@@ -17,4 +17,5 @@ function financialDependencyPayload(source, contract) {
   if(travelers.includes('') || new Set(travelers).size!==travelers.length)throw Error('INVALID_TRAVELER_SHARE');
   return rows;
 }
+if(typeof globalThis!=='undefined')globalThis.financialDependencyPayload=financialDependencyPayload;
 if(typeof module!=='undefined')module.exports=financialDependencyPayload;

@@ -1,4 +1,5 @@
 import './payments-budget-contract.js';
+import './financial-dependency-contract.js';
 // Authenticated organizer-only shadow replication. Never used as a save authority.
 const paymentWriteFlags=(window.VACATION_PORTAL_CONFIG||{}).paymentShadowWrite||{};
 const PAYMENT_REQUEST='vacation-portal-payment-shadow-write-request';
@@ -46,12 +47,25 @@ async function paymentHandle(request){
   if(!enabled)paymentError('feature_disabled');
   if(!['paymentShadow.status','paymentShadow.sync'].includes(request.operation))paymentError('unsupported_operation');
   const {client,member}=await paymentMembership();
-  if(request.operation==='paymentShadow.status')return {enabled:true,canSync:member.role==='organizer'};
+  if(request.operation==='paymentShadow.status')return {enabled:true,canSync:member.role==='organizer',dependencies:paymentWriteFlags.dependencies===true};
   if(member.role!=='organizer')paymentError('organizer_required');
   const rows=paymentSourceRows(request.source);
   const {data:rentals,error:rentalError}=await client.from('rentals').select('id').eq('trip_id',member.trip_id).eq('legacy_id',request.source.finalizedRentalId).is('archived_at',null).limit(2);
   if(rentalError)throw rentalError;if(!Array.isArray(rentals)||rentals.length!==1)paymentError('rental_mapping_required');
   const rentalId=rentals[0].id;
+  if(paymentWriteFlags.dependencies===true){
+    const source=request.source, expected=globalThis.financialDependencyPayload(source,PaymentsBudgetContract);
+    const token=await client.rpc('dependency_shadow_token',{p_trip_id:member.trip_id,p_rental_id:rentalId});
+    if(token.error)throw token.error;
+    const write=await client.rpc('sync_dependency_shadow',{p_trip_id:member.trip_id,p_rental_legacy_id:source.finalizedRentalId,p_source_time:source.serverTime,p_rows:expected,p_expected:token.data});
+    if(write.error)throw write.error;
+    const check=await window.readFinancialDependencyCandidate();
+    if(check.tripId!==member.trip_id)paymentError('source_trip_mismatch');
+    const data={budget:[]};for(const k of Object.keys(expected))data[k]=check.domains[k].filter(r=>r['Cabin ID']===source.finalizedRentalId);
+    const actual=JSON.parse(PaymentsBudgetContract.canonical(data,source.finalizedRentalId)).domains;
+    if(Object.keys(expected).some(k=>JSON.stringify(actual[k])!==JSON.stringify(expected[k])))paymentError('dependency_readback_mismatch');
+    return {status:'match',count:Object.values(expected).reduce((n,v)=>n+v.length,0)};
+  }
   const {data:before,error:readError}=await client.rpc('payment_shadow_snapshot',{p_trip_id:member.trip_id,p_rental_id:rentalId});
   if(readError)throw readError;if(!Array.isArray(before))paymentError('invalid_destination_snapshot');
   const {data:result,error:writeError}=await client.rpc('sync_payment_shadow',{
@@ -68,7 +82,7 @@ function paymentBadge(status,count){
   let badge=document.getElementById('payment-shadow-write-badge');
   if(!badge){badge=document.createElement('div');badge.id='payment-shadow-write-badge';badge.setAttribute('role','status');badge.style.cssText='position:fixed;bottom:120px;right:8px;z-index:2147483647;max-width:480px;background:#121827;color:#f7f5ef;border:1px solid #8795ad;border-radius:12px;padding:12px;font:700 13px/1.4 Arial;pointer-events:none';document.body.appendChild(badge);}
   const labels={waiting:'WAITING FOR PAYMENTS VIEW',source:'READING SAVED PAYMENT',match:'SHADOW WRITE · MATCH',syncing:'SYNCING SHEET SAVES',unavailable:'SHADOW SYNC UNAVAILABLE',member:'ORGANIZER SYNC REQUIRED'};
-  badge.textContent='Payments · '+(labels[status]||'WAITING');
+  badge.textContent=(paymentWriteFlags.dependencies?'Financial dependencies · ':'Payments · ')+(labels[status]||'WAITING');
   if(Number.isSafeInteger(count))badge.textContent+=' · '+count+(count===1?' record':' records');
   badge.style.borderColor=status==='match'?'#68c792':'#e1ac60';
 }

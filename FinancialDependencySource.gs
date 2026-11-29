@@ -1,5 +1,6 @@
 // Private helper. Capture persisted rows together so a payment cannot be paired
 // with a schedule from a later Sheet save.
+function getFinancialDependencySource() { return financialDependencySource_(); }
 function financialDependencySource_() {
   return withPortalMutationLock_(function () {
     const rental = finalizedRentalFocusId_();

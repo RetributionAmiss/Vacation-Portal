@@ -38,7 +38,7 @@ async function readCandidate(){
  if(!Array.isArray(trips)||trips.length!==1||trips[0].legacy_id!==flags.sourceTripLegacyId)fail('source_trip_mismatch');
  const data={};
  await Promise.all(['rentals','travelers',...Object.keys(MAP)].map(async table=>{
-  const columns=MAP[table]?['id','legacy_id',...Object.values(MAP[table]),...Object.values(LINKS[table]).map(l=>l[0]),...(table==='payment_shares'?['calculated_share_cents','booking_plan_id']:[]),...(table==='budget_items'?[]:['created_at','updated_at']),...(table==='payments'?['source_created_at','source_updated_at']:[])]:['id','legacy_id'];
+  const columns=MAP[table]?['id','legacy_id',...Object.values(MAP[table]),...Object.values(LINKS[table]).map(l=>l[0]),...(table==='payment_shares'?['calculated_share_cents','booking_plan_id']:[]),...(table==='budget_items'?[]:['created_at','updated_at']),...(table==='payments'||(table!=='budget_items'&&window.VACATION_PORTAL_CONFIG.paymentShadowWrite?.dependencies===true)?['source_created_at','source_updated_at']:[])]:['id','legacy_id'];
   data[table]=await rows(client,table,[...new Set(columns)].join(','),tripId);
  }));
  const resolve=(table,id)=>{
@@ -74,6 +74,7 @@ async function readCandidate(){
  }
  return {tripId,domains:output};
 }
+window.readFinancialDependencyCandidate=readCandidate;
 function eligible(event){
  try{
   if(!event.source||event.source===window||event.source.top!==window)return false;
