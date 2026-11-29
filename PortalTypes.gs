@@ -26,7 +26,13 @@ function portalFieldType_(header) {
   return 'unknown';
 }
 
+// Apps Script globals live for one execution. Never persist this across requests.
+let portalRequestZone_;
 function portalTimeZone_() {
+  if (!portalRequestZone_) portalRequestZone_ = resolvePortalTimeZone_();
+  return portalRequestZone_;
+}
+function resolvePortalTimeZone_() {
   try {
     if (typeof getSettings_ === 'function') {
       const trip = getSettings_('Trip') || {};

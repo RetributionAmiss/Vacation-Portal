@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('assert'),fs=require('fs'),vm=require('vm'),path=require('path');
 const root=path.join(__dirname,'..'),contract=require('../payments-budget-contract.js');
-const hostCode=fs.readFileSync(path.join(root,'supabase-payment-shadow-write-bridge.js'),'utf8').replace(/^import .*;\n/,'');
+const hostCode=fs.readFileSync(path.join(root,'supabase-payment-shadow-write-bridge.js'),'utf8').replace(/^import .*;\n/gm,'');
 const childCode=fs.readFileSync(path.join(root,'Client_Supabase_Payment_Shadow_Write.html'),'utf8').replace(/<\/?script>/g,'');
 const source={payments:[{'Payment ID':'PAY-TEST','Cabin ID':'CABIN-A','Paid By Traveler ID':'TRV-001','Paid To Type':'Agency','Paid To Name':'Agency',Amount:12.34,'Payment Date':'2027-06-01','Created At':'2026-08-30T21:25:04.861Z','Updated At':'2026-08-30T21:25:05.861Z'}],finalizedRentalId:'CABIN-A',serverTime:'2026-09-17T09:00:00.000Z'};
 function host({role='organizer',enabled=true,trip='TRIP-2027-TN',writeError=null,readbackMismatch=false}={}){

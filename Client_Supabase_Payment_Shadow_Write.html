@@ -16,13 +16,13 @@
     clearTimeout(entry.timer);pending.delete(response.requestId);
     if(response.ok)entry.resolve(response.data);else entry.reject(Error(String(response.error&&response.error.code||'payment_sync_unavailable')));
   });
-  function source(){
+  function source(dependencies){
     return new Promise(function(resolve,reject){
       let done=false;
-      const timer=setTimeout(function(){if(!done){done=true;reject(Error('payment_source_timeout'));}},15000);
+      const timer=setTimeout(function(){if(!done){done=true;reject(Error('payment_source_timeout'));}},45000);
       google.script.run.withSuccessHandler(function(data){if(done)return;done=true;clearTimeout(timer);resolve(data);})
         .withFailureHandler(function(){if(done)return;done=true;clearTimeout(timer);reject(Error('payment_source_unavailable'));})
-        .getPaymentShadowSource();
+        [dependencies?'getFinancialDependencySource':'getPaymentShadowSource']();
     });
   }
   function report(status,reason){
@@ -43,10 +43,10 @@
       if(window.__budgetShadowSourceBusy||(typeof paymentState_!=='undefined'&&paymentState_.loading)){yielded=true;nextAttempt=Date.now()+2000;return;}
       report('source');
       let saved;window.__budgetShadowSourceBusy=true;
-      try{saved=await source();}finally{window.__budgetShadowSourceBusy=false;}
+      try{saved=await source(status.dependencies);}finally{window.__budgetShadowSourceBusy=false;}
       if(DATA!==owner)return;
       // Never send optimistic browser rows, never replace UI state, never retry a Sheet save.
-      const result=await rpc('paymentShadow.sync',{payments:saved.payments,finalizedRentalId:saved.finalizedRentalId,serverTime:saved.serverTime});
+      const result=await rpc('paymentShadow.sync',status.dependencies?saved:{payments:saved.payments,finalizedRentalId:saved.finalizedRentalId,serverTime:saved.serverTime});
       if(DATA===owner)DATA.paymentShadowWrite=result;
     }catch(error){nextAttempt=Date.now()+30000;report('unavailable',error.message);if(DATA===owner)DATA.paymentShadowWrite={status:'unavailable',reason:error.message};}
     finally{busy=false;nextAttempt=Math.max(nextAttempt,Date.now()+(yielded?2000:15000));}
