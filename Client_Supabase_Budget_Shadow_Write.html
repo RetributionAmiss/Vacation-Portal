@@ -19,7 +19,7 @@
   function source(){
     return new Promise(function(resolve,reject){
       let done=false;
-      const timer=setTimeout(function(){if(!done){done=true;reject(Error('budget_source_timeout'));}},15000);
+      const timer=setTimeout(function(){if(!done){done=true;reject(Error('budget_source_timeout'));}},45000);
       google.script.run.withSuccessHandler(function(data){if(done)return;done=true;clearTimeout(timer);resolve(data);})
         .withFailureHandler(function(){if(done)return;done=true;clearTimeout(timer);reject(Error('budget_source_unavailable'));})
         .getBudgetShadowSource();
