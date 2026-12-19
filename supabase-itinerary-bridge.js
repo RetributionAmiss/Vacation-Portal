@@ -248,6 +248,15 @@ async function handleRequest(data) {
   return readItinerary(activeClient, membership);
 }
 
+// A retry hint carries no identity or permissions. The new read checks both again.
+let retryFrame = null;
+window.addEventListener('vacation-trip-access-ready', () => {
+  if (!retryFrame) return;
+  const { source, origin } = retryFrame;
+  retryFrame = null;
+  source.postMessage({ type: 'vacation-itinerary-retry' }, origin);
+});
+
 window.addEventListener('message', event => {
   const data = event && event.data || {};
   if (data.type !== REQUEST_TYPE || !isEligiblePortalRequest(event)) return;
@@ -256,19 +265,27 @@ window.addEventListener('message', event => {
 
   Promise.resolve()
     .then(() => handleRequest(data))
-    .then(result => reply(event.source, event.origin, {
-      requestId,
-      ok: true,
-      data: result
-    }))
-    .catch(error => reply(event.source, event.origin, {
-      requestId,
-      ok: false,
-      error: {
-        code: String(error && error.code || error && error.name || 'itinerary_read_error'),
-        message: String(error && error.message || 'Supabase Itinerary read failed.'),
-        primary: primaryReadEnabled,
-        shadow: shadowReadEnabled && !primaryReadEnabled
+    .then(result => {
+      retryFrame = null;
+      reply(event.source, event.origin, {
+        requestId,
+        ok: true,
+        data: result
+      });
+    })
+    .catch(error => {
+      if (primaryReadEnabled && error?.code === 'not_signed_in' && isTrustedAppsScriptOrigin(event.origin)) {
+        retryFrame = { source: event.source, origin: event.origin };
       }
-    }));
+      reply(event.source, event.origin, {
+        requestId,
+        ok: false,
+        error: {
+          code: String(error && error.code || error && error.name || 'itinerary_read_error'),
+          message: String(error && error.message || 'Supabase Itinerary read failed.'),
+          primary: primaryReadEnabled,
+          shadow: shadowReadEnabled && !primaryReadEnabled
+        }
+      });
+    });
 });
