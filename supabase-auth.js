@@ -18,6 +18,12 @@ let overlay = null;
 let dialog = null;
 let lastFocused = null;
 let initialized = false;
+let checkingSession = true;
+let signingOut = false;
+let membershipRevision = 0;
+let restoreInFlight = false;
+let sessionRevision = 0;
+let reconnectNeeded = false;
 let pendingEmail = readLastEmail();
 let otpRequested = restorePendingOtp();
 
@@ -91,6 +97,13 @@ function ensureStyles() {
       border-radius:50%!important;color:#f1d892!important;background:#121827!important;
       box-shadow:0 5px 16px rgba(0,0,0,.22)!important;font-size:17px!important;line-height:1!important;cursor:pointer!important
     }
+    #supabaseAccountButton{position:relative}
+    #supabaseAccountButton::before{
+      content:attr(data-status);position:absolute;right:calc(100% + 6px);white-space:nowrap;
+      padding:6px 9px;background:#121827;color:#f1d892;border:1px solid #536079;
+      border-radius:16px;font:600 12px/1.2 system-ui;pointer-events:auto
+    }
+    #supabaseAccountButton[data-signed-in="true"]::before{content:"✓";right:-2px;bottom:-2px;padding:2px 4px;background:#164536;color:white}
     #supabaseAccountButton[data-signed-in="true"]{
       border-color:#d8b565!important;box-shadow:0 0 0 2px rgba(216,181,101,.16),0 5px 16px rgba(0,0,0,.22)!important
     }
@@ -172,7 +185,8 @@ function updateAccountButton() {
   if (!accountButton) return;
   const signedIn = Boolean(currentSession && currentSession.user);
   accountButton.dataset.signedIn = signedIn ? 'true' : 'false';
-  accountButton.setAttribute('aria-label', signedIn ? 'Account signed in' : 'Sign in');
+  accountButton.dataset.status = checkingSession ? 'Checking…' : reconnectNeeded ? 'Reconnect' : pendingEmail && !otpRequested && authMessage !== 'Signed out.' ? 'Sign in again' : 'Sign in';
+  accountButton.setAttribute('aria-label', signedIn ? 'Account signed in' : accountButton.dataset.status);
   accountButton.title = signedIn ? 'Account · signed in' : 'Sign in';
 }
 
@@ -197,7 +211,7 @@ function signedOutMarkup() {
   return `
     <p class="eyebrow">SUPABASE ACCOUNT</p>
     <h2 id="supabaseAuthTitle">Sign in to your vacation account</h2>
-    <p>Use a one-time email code so the installed app can establish its own secure session without bouncing through Safari.</p>
+    <p>Your saved traveler only sets who you’re planning as. Sign in here with your email code to sync trip updates.</p>
     <label for="supabaseAuthEmail">Email address</label>
     <input id="supabaseAuthEmail" type="email" inputmode="email" autocomplete="email" value="${esc(pendingEmail || readLastEmail())}" placeholder="you@example.com">
     ${authMessage ? `<div class="supabase-auth-status" role="status">${esc(authMessage)}</div>` : ''}
@@ -228,11 +242,11 @@ function renderAccount() {
   } else {
     const memberships = currentMemberships.length
       ? `<ul class="supabase-auth-membership">${currentMemberships.map(row => `<li><strong>${esc(row.role || 'traveler')}</strong>${row.traveler_id ? ' · traveler linked' : ''}</li>`).join('')}</ul>`
-      : '<div class="supabase-auth-status">Signed in successfully. No trip membership is linked to this account yet.</div>';
+      : authMessage ? '' : '<div class="supabase-auth-status">Checking trip access…</div>';
 
     dialog.innerHTML = `
       <p class="eyebrow">SUPABASE ACCOUNT</p>
-      <h2 id="supabaseAuthTitle">Account connected</h2>
+      <h2 id="supabaseAuthTitle">Signed in</h2>
       <p class="supabase-auth-email">${esc(user.email || 'Verified account')}</p>
       ${memberships}
       ${authMessage ? `<div class="supabase-auth-status" role="status">${esc(authMessage)}</div>` : ''}
@@ -263,6 +277,7 @@ function bindDialogActions() {
 
 function openAccount() {
   ensureUi();
+  if (reconnectNeeded) restoreSession();
   lastFocused = document.activeElement;
   overlay.hidden = false;
   renderAccount();
@@ -339,6 +354,7 @@ async function verifyEmailCode() {
   authMessage = '';
   renderAccount();
   try {
+    sessionRevision++;
     const result = await client.auth.verifyOtp({
       email: pendingEmail,
       token: code,
@@ -349,11 +365,13 @@ async function verifyEmailCode() {
       return;
     }
 
+    checkingSession = false;
     currentSession = result.data.session;
     saveLastEmail(currentSession.user && currentSession.user.email ? currentSession.user.email : pendingEmail);
     clearPendingOtp();
+    authMessage = '';
+    reconnectNeeded = false;
     await refreshMemberships(false);
-    authMessage = 'Secure account session established.';
     updateAccountButton();
   } catch (error) {
     authMessage = String(error && error.message ? error.message : 'That code could not be verified.');
@@ -369,6 +387,8 @@ async function signOut() {
   authBusy = true;
   renderAccount();
   try {
+    sessionRevision++;
+    signingOut = true;
     const { error } = await client.auth.signOut();
     authMessage = error ? String(error.message || 'Could not sign out.') : 'Signed out.';
     if (!error) {
@@ -379,6 +399,7 @@ async function signOut() {
   } catch (error) {
     authMessage = String(error && error.message ? error.message : 'Could not sign out.');
   } finally {
+    signingOut = false;
     authBusy = false;
     updateAccountButton();
     renderAccount();
@@ -391,6 +412,7 @@ async function refreshMemberships(showMessage) {
     return [];
   }
 
+  const revision = ++membershipRevision;
   authBusy = true;
   if (showMessage) renderAccount();
 
@@ -398,6 +420,7 @@ async function refreshMemberships(showMessage) {
     // The exposed RPC is SECURITY INVOKER. Its privilege-bearing implementation
     // lives in the private schema and only matches the verified email in the JWT.
     const claim = await client.rpc('claim_trip_invitations');
+    if (revision !== membershipRevision) return [];
     if (claim.error) console.warn('Trip invitation claim did not complete.', claim.error);
 
     const membershipResult = await client
@@ -406,24 +429,30 @@ async function refreshMemberships(showMessage) {
       .eq('auth_user_id', currentSession.user.id)
       .eq('active', true);
 
+    if (revision !== membershipRevision) return [];
     if (membershipResult.error) {
       currentMemberships = [];
       authMessage = 'Account is signed in, but trip permissions could not be loaded yet.';
     } else {
       currentMemberships = membershipResult.data || [];
-      if (showMessage) {
+      authMessage = '';
+      if (currentMemberships.length) window.dispatchEvent(new Event('vacation-trip-access-ready'));
+      if (showMessage || !currentMemberships.length) {
         authMessage = currentMemberships.length
           ? 'Trip permissions refreshed.'
           : 'Account is verified. Trip access has not been linked yet.';
       }
     }
   } catch (error) {
+    if (revision !== membershipRevision) return [];
     currentMemberships = [];
-    authMessage = String(error && error.message ? error.message : 'Trip permissions could not be loaded yet.');
+    authMessage = 'Could not check trip access. Try Refresh access when you’re back online.';
   } finally {
-    authBusy = false;
-    updateAccountButton();
-    if (showMessage) renderAccount();
+    if (revision === membershipRevision) {
+      authBusy = false;
+      updateAccountButton();
+      if (overlay && !overlay.hidden) renderAccount();
+    }
   }
   return currentMemberships;
 }
@@ -432,7 +461,7 @@ async function initialize() {
   if (initialized) return;
   initialized = true;
   ensureUi();
-  if (!enabled) return;
+  if (!enabled) { checkingSession = false; updateAccountButton(); return; }
 
   client = createClient(supabaseUrl, publishableKey, {
     auth: {
@@ -443,41 +472,72 @@ async function initialize() {
   });
   window.VacationSupabase = client;
 
-  try {
-    const initial = await client.auth.getSession();
-    currentSession = initial.data && initial.data.session ? initial.data.session : null;
-    if (initial.error) console.warn('Supabase session restore failed.', initial.error);
-    if (currentSession) {
-      if (currentSession.user && currentSession.user.email) saveLastEmail(currentSession.user.email);
-      clearPendingOtp();
-      await refreshMemberships(false);
-    }
-    updateAccountButton();
-  } catch (error) {
-    console.warn('Supabase account initialization failed.', error);
-    authMessage = 'Account services could not initialize. The existing portal is still available.';
-  }
-
   client.auth.onAuthStateChange((event, session) => {
-    currentSession = session || null;
-    if (!session) {
-      currentMemberships = [];
-      updateAccountButton();
-      if (overlay && !overlay.hidden) renderAccount();
+    if (event === 'INITIAL_SESSION') return; // getSession below owns startup.
+    sessionRevision++;
+    const sameUser = session?.user && session.user.id === currentSession?.user?.id;
+    if (sameUser && !reconnectNeeded) {
+      currentSession = session;
       return;
     }
-
-    if (session.user && session.user.email) saveLastEmail(session.user.email);
-    clearPendingOtp();
-
-    // Defer database work out of the auth callback itself.
-    setTimeout(async () => {
-      await refreshMemberships(false);
-      if (event === 'SIGNED_IN') authMessage = 'Secure account session established.';
-      updateAccountButton();
-      if (overlay && !overlay.hidden) renderAccount();
-    }, 0);
+    applySession(session);
   });
+
+  window.addEventListener('online', restoreSession);
+  window.addEventListener('pageshow', event => { if (event.persisted) restoreSession(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') restoreSession();
+  });
+  await restoreSession();
+}
+
+function applySession(session, unavailable = false) {
+  const wasSignedIn = Boolean(currentSession?.user);
+  checkingSession = false;
+  reconnectNeeded = unavailable;
+  currentSession = session?.user ? session : null;
+  currentMemberships = [];
+  membershipRevision++;
+  authBusy = false;
+  if (currentSession) {
+    saveLastEmail(currentSession.user.email);
+    clearPendingOtp();
+    authMessage = '';
+    // Never await a database call from inside the SDK's auth callback.
+    const revision = membershipRevision;
+    setTimeout(() => {
+      if (revision === membershipRevision) refreshMemberships(false);
+    }, 0);
+  } else if (!signingOut && !otpRequested) {
+    authMessage = unavailable ? 'Could not check your account. Reconnect to the internet and try again.'
+      : wasSignedIn || pendingEmail ? 'Sign in again to sync your trip.' : '';
+  }
+  updateAccountButton();
+  if (overlay && !overlay.hidden && (wasSignedIn || currentSession)) renderAccount();
+}
+
+async function restoreSession() {
+  if (!client || restoreInFlight || authBusy) return;
+  restoreInFlight = true;
+  const revision = sessionRevision;
+  try {
+    const { data, error } = await client.auth.getSession();
+    if (revision !== sessionRevision || authBusy) return;
+    const session = data?.session;
+    if (error) {
+      applySession(null, ![400, 401, 403].includes(error.status));
+    } else if (session?.user && session.user.id === currentSession?.user?.id) {
+      currentSession = session;
+      if (!currentMemberships.length) await refreshMemberships(false);
+      else window.dispatchEvent(new Event('vacation-trip-access-ready'));
+    } else if (session || currentSession || checkingSession || reconnectNeeded) {
+      applySession(session);
+    }
+  } catch {
+    if (revision === sessionRevision && !authBusy) applySession(null, true);
+  } finally {
+    restoreInFlight = false;
+  }
 }
 
 document.addEventListener('keydown', event => {

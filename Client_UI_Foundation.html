@@ -9,6 +9,13 @@
       message='Switch to the Organizer profile to remove rentals.';
     }
 
+    // Keep the original diagnostic codes in the domain logs, not in the toast.
+    if(message.startsWith('Supabase ')&&message.endsWith('Using Sheets fallback.')){
+      message=message.includes('(not_signed_in)')
+        ? 'Using the backup. Tap 👤 to sign in and sync your trip.'
+        : 'Live updates are unavailable. Using the backup for now. Try Refresh in a moment.';
+    }
+
     return baseToast_(message,error);
   };
 
