@@ -35,7 +35,7 @@ jobs:
       CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
       PREVIEW_DEPLOYMENT_ID: AKfycby_FG5Bdl9Vt8stKlx-ywfr8QlhXDB4xaKv7upBw-dKRP_C9nLs1FEeOfNOvoQbgmgWRg
       PRODUCTION_DEPLOYMENT_ID: AKfycbzfo6ZXGGxQFApb6h0XTUmTKdeCLtSvTjoGXR1mKIuv1laEjZnREhHyJ01wguFfRxWOpA
-      EXPECTED_PRODUCTION_VERSION: '231'
+      EXPECTED_PRODUCTION_VERSION: '235'
 
     steps:
       - name: Check out alpha2.28 preview
@@ -180,6 +180,7 @@ jobs:
                grep -Fq 'Supabase finalized-rental shadow' "$body_file" && \
                grep -Fq 'vacation-portal-payments-budget-read-diagnostic' "$body_file" && \
                grep -Fq 'vacation-portal-budget-shadow-write-request' "$body_file" && \
+               [[ "$(grep -oF 'response.requestId===failedStatusId' "$body_file" | wc -l)" -ge 2 ]] && \
                grep -Fq 'vacation-portal-payment-shadow-write-request' "$body_file"; then
               echo "Preview /exec returned alpha2.28 finalized-rental shadow markers at @${NEW_PREVIEW_VERSION}."
               rm -f "$body_file"
