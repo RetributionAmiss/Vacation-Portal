@@ -5,6 +5,13 @@ const paymentWriteFlags=(window.VACATION_PORTAL_CONFIG||{}).paymentShadowWrite||
 const PAYMENT_REQUEST='vacation-portal-payment-shadow-write-request';
 const PAYMENT_RESPONSE='vacation-portal-payment-shadow-write-response';
 const paymentActive=new Map();
+let failedStatus=null;
+window.addEventListener('vacation-trip-access-ready',()=>{
+  if(!failedStatus)return;
+  const {source,origin,requestId}=failedStatus;
+  failedStatus=null;
+  source.postMessage({type:PAYMENT_RESPONSE+'-retry',requestId},origin);
+});
 function paymentError(code){const error=new Error(code);error.code=code;throw error;}
 function paymentEligible(event){
   try{
@@ -99,6 +106,8 @@ window.addEventListener('message',event=>{
   if(request.type!==PAYMENT_REQUEST||!paymentEligible(event)||typeof request.requestId!=='string'||request.requestId.length>100)return;
   const reply=payload=>event.source.postMessage({type:PAYMENT_RESPONSE,requestId:request.requestId,...payload},event.origin);
   if(paymentActive.has(event.source)){reply({ok:false,error:{code:'sync_busy'}});return;}
+  const statusCheck=request.operation==='paymentShadow.status';
+  if(statusCheck)failedStatus=null;
   if(request.operation==='paymentShadow.sync')paymentBadge('syncing');
   const task=Promise.resolve().then(()=>paymentHandle(request));paymentActive.set(event.source,task);
   task.then(result=>{
@@ -106,6 +115,7 @@ window.addEventListener('message',event=>{
     else if(result.enabled&&!result.canSync)paymentBadge('member');
     reply({ok:true,data:result});
   }).catch(error=>{
+    if(statusCheck)failedStatus={source:event.source,origin:event.origin,requestId:request.requestId};
     paymentBadge('unavailable');reply({ok:false,error:{code:String(error.code||'payment_sync_unavailable')}});
   }).finally(()=>{if(paymentActive.get(event.source)===task)paymentActive.delete(event.source);});
 });

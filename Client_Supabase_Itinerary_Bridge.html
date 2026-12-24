@@ -411,6 +411,15 @@
     setTimeout(function(){sheetsItineraryReady_(attempt+1,callback);},100);
   }
 
+  let retryAfterSignIn=false;
+  function resumeItinerary_(){
+    if(!retryAfterSignIn||readInFlight||sheetsFallbackInFlight) return;
+    retryAfterSignIn=false;
+    if(DATA?.supabaseDomainSources?.itinerary!=='supabase-primary-fallback-sheets') return;
+    lastReadAt=0;
+    if(currentView==='itinerary') itineraryRead_(window,[]);
+  }
+
   function activateSheetsFallback_(context,args){
     if(sheetsFallbackInFlight) return;
     sheetsFallbackInFlight=true;
@@ -418,6 +427,7 @@
 
     sheetsItineraryReady_(0,function(sheetError){
       sheetsFallbackInFlight=false;
+      if(retryAfterSignIn){resumeItinerary_();return;}
       if(sheetError){
         recordFailure_(sheetError);
         return;
@@ -447,11 +457,16 @@
         }
         recordFailure_(error);
       })
-      .then(function(){readInFlight=false;},function(){readInFlight=false;});
+      .finally(function(){readInFlight=false;resumeItinerary_();});
   }
 
   window.addEventListener('message',function(event){
     const data=event&&event.data||{};
+    if(data.type==='vacation-itinerary-retry'&&event.source===window.top&&window.top!==window){
+      retryAfterSignIn=true;
+      resumeItinerary_();
+      return;
+    }
     if(data.type!==RESPONSE_TYPE) return;
     if(event.source!==window.parent&&event.source!==window.top) return;
     const id=String(data.requestId||'');
