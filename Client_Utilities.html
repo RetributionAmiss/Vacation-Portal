@@ -30,7 +30,10 @@ function lines(value){return String(value||'').split(/\r?\n|,\s*/).map(x=>x.trim
 
 function displayName(c){return c.Nickname||c['Cabin Name']||'Unnamed rental'}
 
-function currentTraveler(){return DATA.travelers.find(t=>t['Traveler ID']===currentTravelerId)}
+function currentTraveler(){
+  if(!DATA || !Array.isArray(DATA.travelers) || !currentTravelerId) return undefined;
+  return DATA.travelers.find(t=>t && t['Traveler ID']===currentTravelerId);
+}
 
 function requireTraveler(){if(!currentTravelerId){toast('Select who you are planning as first.',true);throw new Error('Traveler required')}}
 

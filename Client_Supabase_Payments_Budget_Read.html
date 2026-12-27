@@ -62,6 +62,8 @@
     if(!enabled||!finalizedTrip()||busy||window.__budgetShadowSourceBusy||paymentState_.loading||savePending()||!signature()||Date.now()<nextAttempt)return;
     const owner=DATA,startEpoch=epoch,startSignature=signature();
     const unchanged=()=>DATA===owner&&epoch===startEpoch&&signature()===startSignature&&!savePending();
+    const initiallyLoaded=paymentState_.loaded;
+    let accepted=false,contentChanged=false;
     busy=true;paymentState_.loading=true;report('checking','checking_source');
     try{
       let snapshot,source='supabase',reason='';
@@ -94,11 +96,29 @@
       const counts=Object.fromEntries(['plans','shares','schedule','payments','budget'].map(k=>[k,snapshot[k].length]));
       report(source==='supabase'?'primary':'sheets',reason,counts);
       const afterContent=JSON.stringify([paymentState_.plans,paymentState_.shares,paymentState_.schedule,paymentState_.payments,DATA.budget]);
-      if(beforeContent!==afterContent&&typeof render==='function'&&['dashboard','money','payments','budget'].includes(currentView))render();
+      contentChanged=beforeContent!==afterContent;
+      accepted=true;
     }catch(error){
       nextAttempt=Date.now()+30000;
       report(error.message==='local_state_changed'?'waiting':'unavailable',error.message);
-    }finally{busy=false;paymentState_.loading=false;nextAttempt=Math.max(nextAttempt,Date.now()+15000);}
+    }finally{
+      busy=false;
+      paymentState_.loading=false;
+      nextAttempt=Math.max(nextAttempt,Date.now()+15000);
+    }
+    if(DATA!==owner || typeof currentView==='undefined')return;
+    // Equal reads should settle the status without rebuilding an active form.
+    if(accepted && (contentChanged || !initiallyLoaded) &&
+       typeof render==='function' && ['dashboard','money','payments','budget'].includes(currentView)){
+      render();
+    }else if(currentView==='payments' && typeof document!=='undefined'){
+      const banner=document.querySelector('.payment-view .payment-snapshot-status');
+      if(!banner)return;
+      if(accepted)banner.remove();
+      else if(DATA.paymentsBudgetRead?.status==='unavailable'){
+        banner.textContent='Showing saved payment data. Could not verify the latest values. Retrying automatically…';
+      }
+    }
   }
   loadPaymentData_=function(force){
     if(enabled!==true||!finalizedTrip())return previousLoad.apply(this,arguments);

@@ -34,6 +34,8 @@ function child(){
  const google={script:{get run(){let ok,no;const chain={withSuccessHandler(f){ok=f;return chain;},withFailureHandler(f){no=f;return chain;},getPaymentsBudgetReadManifest(){calls.push({method:'manifest',ok,no});},getPaymentsBudgetFreshData(){calls.push({method:'fallback',ok,no});}};return chain;}}};
  const ctx=vm.createContext({window:{top,addEventListener:(n,f)=>listeners[n]=f},google,Date,Promise,setInterval:()=>{},setTimeout:f=>{timers.set(++timerId,f);return timerId;},clearTimeout:id=>timers.delete(id),fixture:fixture()});
  vm.runInContext("let DATA={trip:{'Selected Cabin ID':'CABIN-A','Portal Stage':'Voting Closed'},budget:fixture.budget,deferredLoaded:true};let currentView='payments';const paymentState_={...fixture,loaded:true,loading:false};const backgroundSaveState_={pending:new Map()};let originalLoads=0;let renders=0;function render(){renders++;}function loadPaymentData_(){originalLoads++;}function applyPaymentData_(data){if(Date.parse(data.serverTime)<Date.parse(paymentState_.serverTime))return false;Object.assign(paymentState_,data);return true;}",ctx);
+ ctx.banner={removed:false,textContent:'Syncing',remove(){this.removed=true;}};
+ ctx.document={querySelector:selector=>selector==='.payment-view .payment-snapshot-status'?ctx.banner:null};
  vm.runInContext(childCode,ctx);
  const response=(req,data,ok=true,source=top)=>listeners.message({source,data:{type:'vacation-portal-payments-budget-read-response',requestId:req.requestId,ok,data,error:ok?null:{code:data}}});
  const enable=()=>response(sent.find(x=>x.operation==='paymentsBudget.status'),{enabled:true});
@@ -41,6 +43,16 @@ function child(){
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
+ const utils=vm.createContext({DATA:null,currentTravelerId:'test'});
+ vm.runInContext(fs.readFileSync(path.join(root,'Client_Utilities.html'),'utf8').replace(/<\/?script>/g,''),utils);
+ for(const data of [null,{}, {travelers:null},{travelers:{}}]){
+   utils.DATA=data;
+   assert.strictEqual(utils.currentTraveler(),undefined);
+ }
+ utils.DATA={travelers:[null,{'Traveler ID':'test'}]};
+ assert.strictEqual(utils.currentTraveler(),utils.DATA.travelers[1]);
+ utils.currentTravelerId='other';
+ assert.strictEqual(utils.currentTraveler(),undefined);
  let h=host(),candidate=await h.read();assert.equal(candidate.primary,true);
  assert(h.queries.filter(q=>!['trip_members','trips','booking_plan_travelers'].includes(q.table)).every(q=>q.trip_id==='trip'));
  h=host({budget_items:[{...database.budget_items[0],amount_cents:5100}]});await assert.rejects(h.read(),/source_changed_since_seed/);
@@ -63,5 +75,25 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
  c=child();c.response(c.sent[0],{enabled:false});await flush();await c.start();assert.equal(vm.runInContext('originalLoads',c.ctx),1);
  c=child();c.enable();await flush();c.ctx.window.__budgetShadowSourceBusy=true;await c.start();assert.equal(c.calls.length,0,'Financial read yields while Budget source is reading');
  c=child();c.enable();await flush();p=c.start();c.calls[0].no(Error('offline'));await flush();assert.equal(c.state().status,'fallback');c.calls[1].no(Error('offline'));await p;const count=c.calls.length;await c.start();assert.equal(c.calls.length,count,'Failure stays visible during backoff');
+ // Open Payments mid-read: identical content still needs to clear the status.
+ for(const mode of ['primary','fallback','failure','stale','away','first']){
+   c=child();c.enable();await flush();
+   if(mode==='first')vm.runInContext('paymentState_.loaded=false',c.ctx);
+   p=c.start();assert.equal(vm.runInContext('paymentState_.loading',c.ctx),true);
+   c.calls[0].ok(manifest);await flush();
+   req=c.sent.findLast(x=>x.operation==='paymentsBudget.read');
+   if(mode==='away')vm.runInContext("currentView='budget'",c.ctx);
+   if(mode==='stale')vm.runInContext("DATA.budget[0].Amount=100",c.ctx);
+   if(mode==='fallback'||mode==='failure'){
+     c.response(req,'offline',false);await flush();
+     if(mode==='failure')c.calls[1].no(Error('offline'));
+     else c.calls[1].ok(fixture());
+   }else c.response(req,{...candidate,domains:fixture()});
+   await p;
+   assert.equal(vm.runInContext('paymentState_.loading',c.ctx),false);
+   assert.equal(c.ctx.banner.removed,['primary','fallback'].includes(mode),mode);
+   assert.equal(vm.runInContext('renders',c.ctx),mode==='first'?1:0,mode);
+   if(mode==='failure')assert.match(c.ctx.banner.textContent,/Could not verify/);
+ }
  console.log('PASS Payments/Budget primary reads: shared manifest, authenticated trip binding, fresh fallback, exact timestamps, concurrent saves and late-response protection.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
