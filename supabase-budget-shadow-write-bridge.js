@@ -4,6 +4,13 @@ const budgetWriteFlags=(window.VACATION_PORTAL_CONFIG||{}).budgetShadowWrite||{}
 const BUDGET_REQUEST='vacation-portal-budget-shadow-write-request';
 const BUDGET_RESPONSE='vacation-portal-budget-shadow-write-response';
 const budgetActive=new Map();
+let failedStatus=null;
+window.addEventListener('vacation-trip-access-ready',()=>{
+  if(!failedStatus)return;
+  const {source,origin,requestId}=failedStatus;
+  failedStatus=null;
+  source.postMessage({type:BUDGET_RESPONSE+'-retry',requestId},origin);
+});
 function budgetError(code){const error=new Error(code);error.code=code;throw error;}
 function budgetEligible(event){
   try{
@@ -81,6 +88,8 @@ window.addEventListener('message',event=>{
   if(request.type!==BUDGET_REQUEST||!budgetEligible(event)||typeof request.requestId!=='string'||request.requestId.length>100)return;
   const reply=payload=>event.source.postMessage({type:BUDGET_RESPONSE,requestId:request.requestId,...payload},event.origin);
   if(budgetActive.has(event.source)){reply({ok:false,error:{code:'sync_busy'}});return;}
+  const statusCheck=request.operation==='budgetShadow.status';
+  if(statusCheck)failedStatus=null;
   if(request.operation==='budgetShadow.sync')budgetBadge('syncing');
   const task=Promise.resolve().then(()=>budgetHandle(request));budgetActive.set(event.source,task);
   task.then(result=>{
@@ -88,6 +97,7 @@ window.addEventListener('message',event=>{
     else if(result.enabled&&!result.canSync)budgetBadge('member');
     reply({ok:true,data:result});
   }).catch(error=>{
+    if(statusCheck)failedStatus={source:event.source,origin:event.origin,requestId:request.requestId};
     budgetBadge('unavailable');reply({ok:false,error:{code:String(error.code||'budget_sync_unavailable')}});
   }).finally(()=>{if(budgetActive.get(event.source)===task)budgetActive.delete(event.source);});
 });

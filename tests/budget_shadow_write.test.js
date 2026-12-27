@@ -21,7 +21,7 @@ function child(){
   const ctx=vm.createContext({window:{top,addEventListener:(name,fn)=>listeners[name]=fn},setInterval:fn=>tick=fn,setTimeout:fn=>{timers.set(++id,fn);return id;},clearTimeout:id=>timers.delete(id),google:{script:{get run(){let ok,no;const c={withSuccessHandler(f){ok=f;return c;},withFailureHandler(f){no=f;return c;},getBudgetShadowSource(){calls.push({ok,no});}};return c;}}}});
   vm.runInContext("let DATA={deferredLoaded:true,budget:[{Amount:999}]};let currentView='budget';let backgroundSaveState_={pending:new Map()};",ctx);
   vm.runInContext(childCode,ctx);
-  return {ctx,sent,calls,timers,tick:()=>tick(),response:(req,data,sourceWindow=top)=>listeners.message({source:sourceWindow,data:{type:'vacation-portal-budget-shadow-write-response',requestId:req.requestId,ok:true,data}})};
+  return {ctx,sent,calls,timers,tick:()=>tick(),receive:(data,source=top)=>listeners.message({source,data}),response:(req,data,sourceWindow=top)=>listeners.message({source:sourceWindow,data:{type:'vacation-portal-budget-shadow-write-response',requestId:req.requestId,ok:true,data}})};
 }
 (async()=>{
   let h=host();let r=await h.read({operation:'budgetShadow.sync',source});assert.equal(r.status,'match');
@@ -36,6 +36,43 @@ function child(){
   h.events.message({source:h.frame,origin:'https://attacker.example',data:request});assert.equal(h.calls.length,0);
   h.events.message({source:{...h.frame,top:{}},origin:'https://script.google.com',data:request});assert.equal(h.calls.length,0);
   h.events.message({source:h.frame,origin:'https://script.google.com',data:request});h.events.message({source:h.frame,origin:'https://script.google.com',data:request});await flush();assert(h.output.some(r=>r.payload.error&&r.payload.error.code==='sync_busy'));assert(h.output.some(r=>r.payload.ok&&r.origin==='https://script.google.com'));
+  // Access recovery may wake a failed status check once, never authorize a write.
+  const offline=host(), retryClient=child(), origin='https://script.google.com';
+  offline.ctx.window.VacationSupabase=null;
+  const failed=retryClient.tick();
+  offline.events.message({source:offline.frame,origin,data:retryClient.sent[0]});
+  await flush();
+  retryClient.receive(offline.output[0].payload);
+  await failed;
+  offline.events['vacation-trip-access-ready']();
+  offline.events['vacation-trip-access-ready']();
+  assert.equal(offline.output.length,2);
+  const wake=offline.output[1];
+  assert.equal(wake.origin,origin);
+  retryClient.receive(wake.payload,{});
+  await retryClient.tick();
+  assert.equal(retryClient.sent.filter(x=>x.operation).length,1);
+  retryClient.receive(wake.payload);
+  const retry=retryClient.tick();
+  const requests=retryClient.sent.filter(x=>x.operation);
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].operation,'budgetShadow.status');
+  retryClient.response(requests[1],{enabled:true,canSync:false});
+  await retry;
+  assert.equal(retryClient.calls.length,0);
+  for(const phase of ['status','source']){
+    const race=child(), work=race.tick();
+    if(phase==='status')vm.runInContext("backgroundSaveState_.pending.set('save',{})",race.ctx);
+    race.response(race.sent[0],{enabled:true,canSync:true});
+    await flush();
+    if(phase==='source'){
+      vm.runInContext("let paymentOptimisticQueue_={running:true,jobs:[]}",race.ctx);
+      race.calls[0].ok(source);
+    }else assert.equal(race.calls.length,0);
+    await work;
+    assert.equal(race.sent.filter(x=>x.operation).length,1,'A concurrent save must block replication');
+    assert(!race.ctx.window.__budgetShadowSourceBusy);
+  }
   let c=child();let p=c.tick();c.response(c.sent[0],{enabled:true,canSync:true});await flush();assert.equal(c.calls.length,1);c.calls[0].ok(source);await flush();assert.equal(c.sent.find(x=>x.operation==='budgetShadow.sync').source.budget[0].Amount,12.34,'Only persisted source may be copied');c.response(c.sent.find(x=>x.operation==='budgetShadow.sync'),{status:'match',count:1});await p;assert.equal(vm.runInContext('DATA.budget[0].Amount',c.ctx),999,'Shadow sync must not replace UI or optimistic data');
   c=child();p=c.tick();c.response(c.sent[0],{enabled:false});await p;assert.equal(c.calls.length,0);
   c=child();p=c.tick();c.response(c.sent[0],{enabled:true,canSync:false});await p;assert.equal(c.calls.length,0);
