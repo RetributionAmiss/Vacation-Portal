@@ -35,7 +35,7 @@ jobs:
       CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
       PREVIEW_DEPLOYMENT_ID: AKfycby_FG5Bdl9Vt8stKlx-ywfr8QlhXDB4xaKv7upBw-dKRP_C9nLs1FEeOfNOvoQbgmgWRg
       PRODUCTION_DEPLOYMENT_ID: AKfycbzfo6ZXGGxQFApb6h0XTUmTKdeCLtSvTjoGXR1mKIuv1laEjZnREhHyJ01wguFfRxWOpA
-      EXPECTED_PRODUCTION_VERSION: '235'
+      EXPECTED_PRODUCTION_VERSION: '238'
 
     steps:
       - name: Check out alpha2.28 preview
@@ -137,7 +137,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          output="$(npx --yes @google/clasp@3.4.0 deploy -i "$PREVIEW_DEPLOYMENT_ID" -d "Payment shadow write ${GITHUB_SHA:0:12}")"
+          output="$(npx --yes @google/clasp@3.4.0 deploy -i "$PREVIEW_DEPLOYMENT_ID" -d "PR 77 payment status ${GITHUB_SHA:0:12}")"
           printf '%s\n' "$output"
           new_version="$(sed -n 's/.*@\([0-9][0-9]*\).*/\1/p' <<<"$output" | tail -1)"
           [[ -n "$new_version" ]] || { echo '::error::Could not parse new preview version from clasp deploy output.'; exit 1; }
@@ -182,6 +182,7 @@ jobs:
           for _ in range(3):
               body = html.unescape(re.sub(r'\\+(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))', lambda m: chr(int(m[1] or m[2],16)),body))
           markers = ['Family Vacation Portal','supabaseFinalizedRentalShadow','finalizedRental.read','Supabase finalized-rental shadow','vacation-portal-payments-budget-read-diagnostic','vacation-portal-budget-shadow-write-request','vacation-portal-payment-shadow-write-request']
+          markers.extend(['if(accepted)banner.remove()', 'Could not verify the latest values', '!Array.isArray(DATA.travelers) || !currentTravelerId'])
           missing = [s for s in markers if s not in body]
           for kind in ('budget','payment'):
               src = Path('Client_Supabase_'+kind.title()+'_Shadow_Write.html').read_text()
@@ -213,4 +214,4 @@ jobs:
           echo "- Production deployment remains @${EXPECTED_PRODUCTION_VERSION}" >> "$GITHUB_STEP_SUMMARY"
           echo '- Payments and Budget use freshness-verified Supabase reads with uncached Sheet fallback; writes remain on Sheets.' >> "$GITHUB_STEP_SUMMARY"
           echo '- Payments/Budget status exposes MATCH/MISMATCH/UNAVAILABLE without amounts.' >> "$GITHUB_STEP_SUMMARY"
-          echo '- Manual browser verification remains required before PR #76 can become merge-ready.' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Manual browser verification remains required before PR #77 can become merge-ready.' >> "$GITHUB_STEP_SUMMARY"
