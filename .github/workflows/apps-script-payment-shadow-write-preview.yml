@@ -173,15 +173,26 @@ jobs:
           smoke_url="${preview_url}?deploymentSmoke=${GITHUB_SHA}"
           for attempt in $(seq 1 15); do
             body_file="$(mktemp)"
-            curl -L -sS --max-time 20 -o "$body_file" "$smoke_url" || true
-            if grep -Fq 'Family Vacation Portal' "$body_file" && \
-               grep -Fq 'supabaseFinalizedRentalShadow' "$body_file" && \
-               grep -Fq 'finalizedRental.read' "$body_file" && \
-               grep -Fq 'Supabase finalized-rental shadow' "$body_file" && \
-               grep -Fq 'vacation-portal-payments-budget-read-diagnostic' "$body_file" && \
-               grep -Fq 'vacation-portal-budget-shadow-write-request' "$body_file" && \
-               [[ "$(grep -oF 'response.requestId===failedStatusId' "$body_file" | wc -l)" -ge 2 ]] && \
-               grep -Fq 'vacation-portal-payment-shadow-write-request' "$body_file"; then
+            curl -L -sS --max-time 20 -w 'HTTP %{http_code}\n' -o "$body_file" "${smoke_url}&attempt=${attempt}" || true
+            if python3 - "$body_file" <<'PY'
+          import sys, re, html
+          from pathlib import Path
+          raw = Path(sys.argv[1]).read_text(errors='replace')
+          body = raw
+          for _ in range(3):
+              body = html.unescape(re.sub(r'\\+(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))', lambda m: chr(int(m[1] or m[2],16)),body))
+          markers = ['Family Vacation Portal','supabaseFinalizedRentalShadow','finalizedRental.read','Supabase finalized-rental shadow','vacation-portal-payments-budget-read-diagnostic','vacation-portal-budget-shadow-write-request','vacation-portal-payment-shadow-write-request']
+          missing = [s for s in markers if s not in body]
+          for kind in ('budget','payment'):
+              src = Path('Client_Supabase_'+kind.title()+'_Shadow_Write.html').read_text()
+              for token in ['response.requestId===failedStatusId',kind+'Shadow.status']:
+                  assert token in src
+              if kind+'Shadow.status' not in body: missing.append(kind+' status')
+          if body.count('response.requestId===failedStatusId') < 2: missing.append('both recovery handlers')
+          print('Response bytes',len(raw),'missing',missing,'raw handlers',raw.count('response.requestId===failedStatusId'),'decoded handlers',body.count('response.requestId===failedStatusId'))
+          sys.exit(bool(missing))
+          PY
+            then
               echo "Preview /exec returned alpha2.28 finalized-rental shadow markers at @${NEW_PREVIEW_VERSION}."
               rm -f "$body_file"
               exit 0
@@ -202,4 +213,4 @@ jobs:
           echo "- Production deployment remains @${EXPECTED_PRODUCTION_VERSION}" >> "$GITHUB_STEP_SUMMARY"
           echo '- Payments and Budget use freshness-verified Supabase reads with uncached Sheet fallback; writes remain on Sheets.' >> "$GITHUB_STEP_SUMMARY"
           echo '- Payments/Budget status exposes MATCH/MISMATCH/UNAVAILABLE without amounts.' >> "$GITHUB_STEP_SUMMARY"
-          echo '- Manual browser verification remains required before PR #73 can become merge-ready.' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Manual browser verification remains required before PR #76 can become merge-ready.' >> "$GITHUB_STEP_SUMMARY"
