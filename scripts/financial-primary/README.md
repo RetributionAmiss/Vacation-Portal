@@ -35,3 +35,19 @@ The worker verifies the echoed values before acknowledging. A lost response rewr
 - Verify all payer and recipient memberships, financial dependency fingerprints, existing Budget relationships and policy parity. Review confirmation reset behavior.
 - Add a reviewed server authorization boundary, test real RLS and concurrent sessions, restrict competing direct and shadow writes, and integrate versioned reads and saves with the portal. Never expose database owner privileges to a client.
 - Exercise a separate Sheets sandbox, including outages, capacity alerts, baseline export and a restore drill. Validate a single writer cutover and rollback plan. Require manual acceptance and separate production approval.
+
+## Direct Google sandbox adapter
+
+Install both test dependencies together in the disposable checkout.
+
+```sh
+npm install --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.3.14 google-auth-library@11.4.1
+node tests/financial_primary.mjs
+node tests/financial_google.mjs
+```
+
+The Google test injects fake credentials and HTTP responses. It never contacts Google. The optional google.mjs adapter uses Application Default Credentials with Sheets scope. Only provision an isolated runtime identity with access limited to the synthetic sandbox. Do not use the operational workbook, production credentials or production financial data. The sandbox spreadsheet ID is fixed in the adapter. No credentials are stored here.
+
+A trusted host with a dedicated synthetic journal can import runGoogleSandbox and call it with the database client and {signal, onFailure}. It runs until aborted. Use a single writer and preserve the journal across restarts. A read before each PUT refuses conflicting rows. This is not atomic against another writer. Do not restart a fresh journal at sequence 1 against the populated sandbox. On a collision stop the worker and investigate. A 401 drops the cached auth client. Errors leave deliveries pending for retry. Monitor onFailure and pending age.
+
+The connector rehearsal replayed one existing synthetic row and returned actual Sheet read-backs to the worker via an injected transport. A simulated acknowledgement loss and an accelerated retry left all nine rows unchanged. This check did not exercise the direct OAuth client or Sheets values.update endpoint. Those checks remain required in a credentialed sandbox host.
