@@ -1,4 +1,47 @@
 -- Disposable database only. Deliberately outside migrations. No public RPC.
+-- Trusted operator fixture only. Never accept these inputs from a portal client.
+create table private.preview_selection (
+  trip_id uuid primary key references public.trips(id),
+  rental_id uuid not null references public.rentals(id),
+  trip_version bigint not null,
+  rental_version bigint not null
+);
+alter table private.preview_selection enable row level security;
+revoke all on private.preview_selection from public,anon,authenticated;
+
+create function private.bind_preview_selection(
+  selected_id text, portal_stage text, voting_closed text,
+  expected_trip_version bigint, expected_rental_version bigint
+) returns void language plpgsql security invoker set search_path='' as $$
+declare
+  t public.trips;
+  r public.rentals;
+begin
+  -- Match finalizedRentalFocusIdFromTrip_ in FinalizedRentalFocus.gs.
+  if (coalesce(trim(portal_stage),'') <> 'Voting Closed'
+      and lower(trim(coalesce(voting_closed,''))) <> 'yes')
+      or trim(selected_id) is distinct from 'CABIN-CAA970CF74'
+    then raise exception 'unverified selection'; end if;
+  select * into strict t from public.trips where legacy_id='TRIP-2027-TN'
+    and archived_at is null for update;
+  select * into strict r from public.rentals where trip_id=t.id and legacy_id=trim(selected_id)
+    and active and archived_at is null for share;
+  if t.version is distinct from expected_trip_version or r.version is distinct from expected_rental_version
+     or t.stage not in ('finalist_voting','finalized')
+    then raise exception 'stale selection'; end if;
+  perform 1 from public.booking_plans where trip_id=t.id and rental_id=r.id
+    and archived_at is null for share;
+  if not found then raise exception 'missing booking plan'; end if;
+  if t.stage='finalist_voting' then
+    update public.trips set stage='finalized' where id=t.id returning * into t;
+  end if;
+  insert into private.preview_selection values(t.id,r.id,t.version,r.version)
+    on conflict(trip_id) do update set rental_id=excluded.rental_id,
+      trip_version=excluded.trip_version,rental_version=excluded.rental_version;
+end;
+$$;
+revoke all on function private.bind_preview_selection(text,text,text,bigint,bigint) from public,anon,authenticated;
+
 create table private.financial_journal (
   seq bigint generated always as identity primary key,
   actor uuid not null,
@@ -51,6 +94,12 @@ begin
     and archived_at is null and stage='finalized' for update;
   select id into strict rental from public.rentals where trip_id=trip
     and legacy_id='CABIN-CAA970CF74' and active and archived_at is null for share;
+  perform 1 from private.preview_selection b
+    join public.trips t on t.id=b.trip_id and t.version=b.trip_version
+    join public.rentals r on r.id=b.rental_id and r.version=b.rental_version
+    join public.booking_plans p on p.trip_id=t.id and p.rental_id=r.id and p.archived_at is null
+    where b.trip_id=trip and b.rental_id=rental for share;
+  if not found then raise exception 'selection requires verification'; end if;
   select * into member from public.trip_members where trip_id=trip
     and auth_user_id=actor_id and active and archived_at is null for share;
   if not found or member.role not in ('organizer','traveler') then raise exception 'membership required'; end if;
