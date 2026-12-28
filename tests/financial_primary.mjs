@@ -38,8 +38,8 @@ await exec(`
     from public.trips t join public.travelers v on v.trip_id=t.id where t.legacy_id<>'Other' or v.name='A';
   insert into public.trip_members(trip_id,auth_user_id,role)
     select id,'${owner}','organizer' from public.trips where legacy_id='TRIP-2027-TN';
-  insert into public.rentals(trip_id,legacy_id,name)
-    select id,'CABIN-CAA970CF74','Test' from public.trips where legacy_id='TRIP-2027-TN';
+  insert into public.rentals(trip_id,legacy_id,name,status)
+    select id,'CABIN-CAA970CF74','Test','Candidate' from public.trips where legacy_id='TRIP-2027-TN';
   insert into public.payment_schedules(trip_id,rental_id,legacy_id,label,expected_payer_traveler_id,
     recipient_type,recipient_traveler_id,recipient_name)
     select r.trip_id,r.id,'S','Test',a.id,'Traveler',b.id,b.name from public.rentals r
@@ -61,7 +61,19 @@ for (const role of ['anon','authenticated']) {
 await login(alice);
 await exec("update public.trips set stage='finalist_voting'");
 await assert.rejects(write(p),/no rows/);
-await exec("update public.trips set stage='finalized'");
+const bind=(id='CABIN-CAA970CF74',stage='Voting Closed',closed='No',tv=2,rv=1)=>
+  query('select private.bind_preview_selection($1,$2,$3,$4,$5)',[id,stage,closed,tv,rv]);
+await assert.rejects(bind('different'),/unverified selection/);
+await assert.rejects(bind(undefined,'Voting Open'),/unverified selection/);
+await assert.rejects(bind(),/missing booking plan/);
+await exec('insert into public.booking_plans(trip_id,rental_id) select trip_id,id from public.rentals');
+await assert.rejects(bind(undefined,undefined,undefined,1),/stale selection/);
+await bind();
+assert.deepEqual(await query('select t.stage,r.status from public.trips t join public.rentals r on t.id=r.trip_id'),
+  [{stage:'finalized',status:'Candidate'}]);
+await exec("update public.rentals set name='Changed'");
+await assert.rejects(write(p),/selection requires verification/);
+await bind(undefined,'','Yes',3,2);
 await login(outsider);
 await assert.rejects(write(p),/membership required/);
 await login(alice);
@@ -135,7 +147,6 @@ await assert.rejects(write({...agency,op:'payment.confirm',confirmed:true}),/rec
 await assert.rejects(write({...p,schedule:'unrelated'}),/invalid installment/);
 await assert.rejects(write({...p,schedule:'',recipient:'B'}),/invalid recipient/);
 await exec(`
-  insert into public.booking_plans(trip_id,rental_id) select trip_id,id from public.rentals;
   insert into public.booking_plan_travelers(booking_plan_id,traveler_id)
     select p.id,v.id from public.booking_plans p join public.travelers v on v.trip_id=p.trip_id where v.name='B';
 `);
@@ -152,5 +163,8 @@ await runBackup(db,{signal:stop.signal,spreadsheetId:'fixture',getToken:async()=
   }});
 assert.equal(sends,2);
 assert.equal(await deliverOne(db,options),false);
+if (process.argv.includes('--export-fixture')) {
+  console.log(JSON.stringify([...rows.values()].map(([row])=>row)));
+}
 await db.close();
 console.log('Financial primary and Sheets retry tests passed');
