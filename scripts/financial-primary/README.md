@@ -9,6 +9,12 @@ node tests/financial_primary.mjs
 
 The test creates an in-memory PostgreSQL database using the repository migrations, stub auth functions and synthetic identities. It skips the pgcrypto extension declaration because PostgreSQL provides gen_random_uuid. Sheets responses are simulated. No credentials, Apps Script or live database connection are required.
 
+## Selection rehearsal
+
+In a disposable database only, bind_preview_selection accepts a trusted copy of the selected cabin ID, Portal Stage, Final Voting Closed and both expected database versions. The portal considers voting closed when either the stage is Voting Closed or the flag is Yes. A rental status of Candidate is compatible with that rule. The fixture updates the trip stage, preserves the rental status and pins the active rental with its booking plan. A later trip or rental version change blocks new writes until reverified. This is a point-in-time test. It does not observe subsequent Sheet changes or replace a trusted selection sync.
+
+Run the test with --export-fixture to emit synthetic backup rows on the first output line. For a connector-based storage test, place each row at sequence + 1 as literal strings in a new FinancialBackup tab. Compare each read-back cell to the emitted value, decode every snapshot, replay one row and confirm row count and values remain unchanged. Sequence gaps are expected after a rollback. This verifies storage separately from the worker's OAuth and HTTP transport.
+
 ## Boundaries
 
 Keep preview.sql outside migrations. The function runs with invoker privileges and is private to the database test harness. No portal role receives execution or journal access. The test supplies auth.uid() through a fixture only. Never expose this fixture, accept client-selected identities, grant table writes or connect this script to the live portal.
@@ -25,7 +31,7 @@ The worker verifies the echoed values before acknowledging. A lost response rewr
 
 ## Before any production proposal
 
-- Reconcile the authoritative finalized selection with trip stage and rental metadata. The current mirror can still say finalist_voting and Candidate. Verify the actual selected rental and enforce that binding before enabling an endpoint.
+- Implement trusted ongoing selection synchronization and revocation, including reopened voting and changes in the selected cabin. Never infer finalization from the rental status alone.
 - Verify all payer and recipient memberships, financial dependency fingerprints, existing Budget relationships and policy parity. Review confirmation reset behavior.
 - Add a reviewed server authorization boundary, test real RLS and concurrent sessions, restrict competing direct and shadow writes, and integrate versioned reads and saves with the portal. Never expose database owner privileges to a client.
 - Exercise a separate Sheets sandbox, including outages, capacity alerts, baseline export and a restore drill. Validate a single writer cutover and rollback plan. Require manual acceptance and separate production approval.
