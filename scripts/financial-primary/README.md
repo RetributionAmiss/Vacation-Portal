@@ -51,3 +51,11 @@ The Google test injects fake credentials and HTTP responses. It never contacts G
 A trusted host with a dedicated synthetic journal can import runGoogleSandbox and call it with the database client and {signal, onFailure}. It runs until aborted. Use a single writer and preserve the journal across restarts. A read before each PUT refuses conflicting rows. This is not atomic against another writer. Do not restart a fresh journal at sequence 1 against the populated sandbox. On a collision stop the worker and investigate. A 401 drops the cached auth client. Errors leave deliveries pending for retry. Monitor onFailure and pending age.
 
 The connector rehearsal replayed one existing synthetic row and returned actual Sheet read-backs to the worker via an injected transport. A simulated acknowledgement loss and an accelerated retry left all nine rows unchanged. This check did not exercise the direct OAuth client or Sheets values.update endpoint. Those checks remain required in a credentialed sandbox host.
+
+## GitHub sandbox rehearsal
+
+Run node scripts/financial-primary/rehearsal.mjs --offline from the root after installing with npm ci --prefix scripts/financial-primary --ignore-scripts. This uses the Supabase migration files inside a disposable PGlite database. Auth functions and identities are fixtures. No Supabase network credentials are accepted. Reserve FinancialBackup rows 13 and 14 for the synthetic edit snapshots.
+
+A push changing rehearsal.txt on the isolated preview branch runs the offline test, then requests a short-lived Google token. The first attempt without a provider should stop at authentication. After reviewing the exact commit, run authorize-rehearsal.sh with that SHA in Cloud Shell. It enables STS, creates a dedicated pool and provider and allows that workflow revision to use the sandbox service account for 24 hours. It stops on an existing pool. Check the project and provider before handling any partial setup. Rerun the failed GitHub job after propagation. Verify that each snapshot appears once. The lost acknowledgement is injected after a real successful PUT and the retry delay is accelerated.
+
+The role condition expires automatically. The pool and provider remain until removed. No persistent worker is deployed. A hosted staging database and separate runtime authorization are needed before a long-running hosted test.
