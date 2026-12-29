@@ -1,0 +1,8 @@
+{
+  "name": "financial-sandbox",
+  "private": true,
+  "dependencies": {
+    "@electric-sql/pglite": "0.3.14",
+    "google-auth-library": "11.4.1"
+  }
+}
