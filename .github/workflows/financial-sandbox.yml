@@ -1,0 +1,33 @@
+name: Financial sandbox recovery
+on:
+  push:
+    branches: [feature/financial-primary-isolated-preview]
+    paths: ['scripts/financial-primary/rehearsal.txt']
+permissions:
+  contents: read
+  id-token: write
+concurrency: pr78-sandbox
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: npm ci --prefix scripts/financial-primary --ignore-scripts --no-fund --no-audit
+      - run: node scripts/financial-primary/rehearsal.mjs --offline
+      - id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          project_id: gen-lang-client-0220403581
+          workload_identity_provider: projects/651001972004/locations/global/workloadIdentityPools/vp-pr78-sandbox/providers/github
+          service_account: vp-pr78-sandbox@gen-lang-client-0220403581.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/spreadsheets
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - run: node scripts/financial-primary/rehearsal.mjs --sandbox
+        env:
+          SHEETS_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}

@@ -1,0 +1,111 @@
+// Standalone staging timer. Only open the fixed PR78 sandbox spreadsheet.
+function installPR78() {
+  const book = sandbox78_();
+  const props = PropertiesService.getUserProperties();
+  const label = 'PR78 Timer';
+  let status = book.getSheetByName(label);
+  if (status && status.getRange('A1').getValue() !== 'PR78 staging timer') throw Error('Status tab already in use');
+  if (!status) status = book.insertSheet(label);
+  let key = props.getProperty('pr78Key');
+  if (!key || Number(props.getProperty('pr78End')) <= Date.now()) {
+    key = (Utilities.getUuid()+Utilities.getUuid()).replace(/-/g,'').toLowerCase();
+    props.setProperties({pr78Key:key,pr78End:String(Date.now()+86400000)});
+  }
+  const fingerprint = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,key,Utilities.Charset.UTF_8)
+    .map(b=>(b & 255).toString(16).padStart(2,'0')).join('');
+  status.getRange('A1:B5').setNumberFormat('@').setValues([
+    ['PR78 staging timer','HostedPR78'],
+    ['Public fingerprint',fingerprint],
+    ['Expires UTC',new Date(Number(props.getProperty('pr78End'))).toISOString()],
+    ['Last check UTC',''],['Status','Waiting for pairing']
+  ]);
+  status.getRange('A1:B1').setBackground('#121f33').setFontColor('#ffdd92').setFontWeight('bold');
+  status.setColumnWidth(1,185).setColumnWidth(2,540);
+  status.setFrozenRows(1);
+  if (!timers78_().length) ScriptApp.newTrigger('pollPR78').timeBased().everyMinutes(5).create();
+  pollPR78();
+  console.log(status.getRange('B5').getValue());
+}
+
+function sandbox78_() {
+  const book = SpreadsheetApp.openById('1ToRqqMjXCB7n3JxpefAgu7Xy8Ia4Ur3pEib4Z-NCkrc');
+  if (!book || book.getId() !== '1ToRqqMjXCB7n3JxpefAgu7Xy8Ia4Ur3pEib4Z-NCkrc' ||
+      book.getSheetByName('HostedPR78')?.getSheetId() !== 780078) throw Error('Wrong sandbox');
+  return book;
+}
+
+function timers78_() {
+  return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='pollPR78');
+}
+
+function stopPR78() {
+  timers78_().forEach(t=>ScriptApp.deleteTrigger(t));
+  const props=PropertiesService.getUserProperties();
+  props.deleteProperty('pr78Key');
+  props.deleteProperty('pr78End');
+}
+
+function pollPR78() {
+  const lock=LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  let status;
+  try {
+    const props=PropertiesService.getUserProperties();
+    const key=props.getProperty('pr78Key');
+    const end=Number(props.getProperty('pr78End'));
+    const expired=!key || !end || Date.now()>=end;
+    if (expired) stopPR78();
+    const book=sandbox78_();
+    status=book.getSheetByName('PR78 Timer');
+    const message=expired ? 'Stopped' : drain78_(book.getSheetByName('HostedPR78'), key, end);
+    status.getRange('B4:B5').setValues([[new Date().toISOString()],[message]]);
+  } catch (e) {
+    console.warn('Staging backup paused. Check the PR78 Timer tab.');
+    if (status) status.getRange('B4:B5').setValues([[new Date().toISOString()],['Check queue, authorization and destination']]);
+  } finally { lock.releaseLock(); }
+}
+
+function drain78_(sheet,key,end) {
+  const started=Date.now();
+  function rpc(op,job) {
+    const r=UrlFetchApp.fetch('https://gdejnqjuwozxyuwecaej.supabase.co/functions/v1/pr78-timer',{
+      method:'post',followRedirects:false,muteHttpExceptions:true,
+      headers:{Authorization:'Bearer '+key},contentType:'application/json',
+      payload:JSON.stringify({op,item:job ? Number(job.id) : null,ticket:job ? job.lease : null})
+    });
+    if (r.getResponseCode()!==200) throw Error('Service unavailable');
+    return JSON.parse(r.getContentText());
+  }
+  for(let i=0;i<10 && Date.now()<Math.min(end,started+120000);i++) {
+    const job=rpc('claim');
+    if(job.state==='unpaired')return 'Waiting for pairing';
+    if(job.state==='idle')return job.pending ? 'Retry pending · '+job.pending : 'Connected · queue empty';
+    if(job.state!=='claimed')throw Error('Unexpected response');
+    try {
+      save78_(sheet,job);
+      if(rpc('ack',job).state!=='accepted')throw Error('Acknowledgement failed');
+    } catch(e) {
+      try {rpc('release',job)} catch(ignored) {}
+      throw Error('Delivery pending');
+    }
+  }
+  return 'Checking remaining entries next cycle';
+}
+
+function save78_(sheet,job) {
+  const row=Number(job.id)+1;
+  if (!Number.isSafeInteger(row) || row<9 || row>sheet.getMaxRows() || sheet.getMaxColumns()<26 ||
+      !/^[A-Za-z0-9+/=]+$/.test(job.data)) throw Error('Invalid row');
+  const parts=job.data.match(/.{1,40000}/g);
+  if (!parts || parts.length>23) throw Error('Capacity exceeded');
+  const values=[String(job.id),job.stamp,String(parts.length),...parts];
+  const expected=values.concat(Array(26-values.length).fill(''));
+  const range=sheet.getRange(row,1,1,26);
+  const matches=()=>range.getFormulas()[0].every(x=>!x) &&
+    JSON.stringify(range.getValues()[0])===JSON.stringify(expected);
+  if(range.isBlank()) {
+    sheet.getRange(row,1,1,values.length).setNumberFormat('@').setValues([values]);
+    SpreadsheetApp.flush();
+  }
+  if(!matches())throw Error('Collision or incomplete read-back');
+}
