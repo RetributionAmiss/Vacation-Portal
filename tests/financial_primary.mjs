@@ -81,6 +81,26 @@ await assert.rejects(write(b),/organizer required/);
 await assert.rejects(write({...p,payer:'B'}),/payer required/);
 await assert.rejects(write({...p,cents:1.2}),/integer cents/);
 await assert.rejects(write({...p,role:'organizer'}),/unsupported field/);
+// Exercise generated IDs through the same validators used during recovery.
+// Roll back the source first so the destination has no matching ledger rows.
+await login(owner);
+await exec('begin');
+await write(p);
+await write(b);
+const [{snapshot:baseline}]=await query('select snapshot from private.financial_journal order by seq desc limit 1');
+await exec('rollback');
+await exec('begin');
+await query("select public.sync_payment_shadow(trip_id,legacy_id,now(),$1,'[]') from public.rentals",
+  [JSON.stringify(baseline.payments)]);
+await query("select public.sync_budget_shadow(trip_id,now(),$1,'[]') from public.rentals",
+  [JSON.stringify(baseline.budget)]);
+const [restored]=await query(`select public.payment_shadow_snapshot(trip_id,id) payments,
+  public.budget_shadow_snapshot(trip_id) budget from public.rentals`);
+assert.deepEqual(restored,{payments:baseline.payments,budget:baseline.budget});
+await exec('rollback');
+// Keep the existing export fixture row numbers stable in this disposable DB.
+await exec('alter table private.financial_journal alter column seq restart with 1');
+await login(alice);
 const id=randomUUID(), first=await write(p,id);
 assert.equal(first.version,1);
 assert.deepEqual(await write(p,id),first);
@@ -166,5 +186,22 @@ assert.equal(await deliverOne(db,options),false);
 if (process.argv.includes('--export-fixture')) {
   console.log(JSON.stringify([...rows.values()].map(([row])=>row)));
 }
+// Simulate exhausted grid capacity and an oversized snapshot without a real Sheet.
+await exec('begin');
+await write(b);
+await assert.rejects(deliverOne(db,{...options,request:async()=>({ok:false,status:400})}),/Sheets HTTP 400/);
+await exec(`update private.financial_journal set next_try=now(),
+  snapshot=jsonb_build_object('payload',repeat('x',700000)) where delivered_at is null`);
+const alerts=[];
+const controller=new AbortController();
+let calls=0;
+await runBackup(db,{signal:controller.signal,spreadsheetId:'fixture',getToken:async()=>'fake',
+  request:async()=>{calls++;throw Error('unexpected transport')},
+  onFailure:message=>{alerts.push(message);controller.abort()}});
+assert.equal(calls,0);
+assert.deepEqual(alerts,['financial_backup_failed']);
+assert.deepEqual(await query(`select attempts,lease is null as released,next_try>now() as deferred
+  from private.financial_journal where delivered_at is null`),[{attempts:2,released:true,deferred:true}]);
+await exec('rollback');
 await db.close();
 console.log('Financial primary and Sheets retry tests passed');

@@ -117,7 +117,7 @@ begin
 
   if op like '%.create' then
     if cmd ?| array['id','version'] then raise exception 'server assigns id'; end if;
-    key_id := (case when op='payment.create' then 'PAY-' else 'BUDGET-' end)||gen_random_uuid();
+    key_id := (case when op='payment.create' then 'PAY-' else 'BUDGET-' end)||upper(replace(gen_random_uuid()::text,'-',''));
   else
     expected := (cmd->>'version')::bigint;
     if expected is null or key_id is null then raise exception 'version and id required'; end if;
