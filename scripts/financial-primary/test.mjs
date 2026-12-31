@@ -269,5 +269,91 @@ assert.equal((await audit()).backup_matches,true);
 await enqueue();
 assert.equal((await audit()).pending_backups,'1');
 await exec('rollback');
+await exerciseControls();
 await db.end();
 console.log('Financial primary and Sheets retry tests passed');
+
+async function exerciseControls(){
+  // Install the same aggregate check used by the operator, without a second SQL copy.
+  await exec('create view private.preview_readiness as '+readFileSync('scripts/financial-primary/readiness.sql','utf8'));
+  await exec(readFileSync('scripts/financial-primary/controls.sql','utf8'));
+  const move=async(epoch,state,seq=null)=>(await query(
+    'select private.preview_handoff($1,$2,$3) epoch',[epoch,state,seq]))[0].epoch;
+  const send=(epoch,cmd,key=randomUUID(),client=db)=>client.query(
+    'select private.preview_financial_write($1,$2,$3) result',[epoch,key,JSON.stringify(cmd)])
+    .then(r=>r.rows[0].result);
+  const latest=async()=>(await query('select max(seq) n from private.financial_journal'))[0].n;
+  for(const role of ['anon','authenticated','service_role']){
+    const [rights]=await query(`select has_table_privilege($1,'private.preview_control','UPDATE') change,
+      has_function_privilege($1,'private.preview_handoff(bigint,text,bigint)','EXECUTE') switch,
+      has_function_privilege($1,'private.preview_financial_write(bigint,uuid,jsonb)','EXECUTE') submit,
+      has_function_privilege($1,'private.preview_apply(uuid,jsonb)','EXECUTE') bypass`,[role]);
+    assert.deepEqual(rights,{change:false,switch:false,submit:false,bypass:false});
+  }
+  await assert.rejects(send(0,b),/writes paused/);
+  await assert.rejects(move(0,'primary',await latest()),/freeze first/);
+  assert.equal(await move(0,'frozen'),'1');
+  await assert.rejects(move(0,'primary'),/stale control/);
+  const initial=await latest();
+  await assert.rejects(move(1,'primary',initial),/coverage/);
+  await exec('update public.trip_members set active=true');
+  await assert.rejects(move(1,'primary'),/reconciliation/);
+  assert.equal(await move(1,'primary',initial),'2');
+  await assert.rejects(send(null,b),/writes paused/);
+  await login(alice);
+  await assert.rejects(send(2,b),/organizer required/);
+  await query("update auth.users set banned_until=now()+interval '1 day' where id=$1",[bob]);
+  await assert.rejects(send(2,p),/coverage/);
+  await exec('update auth.users set banned_until=null');
+  const key=randomUUID(),payment=await send(2,p,key);
+  assert.deepEqual(await send(2,p,key),payment);
+  await login(owner);
+  await query('update auth.users set email_confirmed_at=null where id=$1',[owner]);
+  await assert.rejects(send(2,b),/verified account/);
+  await exec('update auth.users set email_confirmed_at=now()');
+  await exec("insert into public.travelers(trip_id,name,legacy_id) select id,'C','C' from public.trips where legacy_id='TRIP-2027-TN'");
+  const totals=()=>query(`select (select count(*) from public.payments) payments,
+    (select count(*) from private.preview_receipts) receipts,
+    (select count(*) from private.financial_journal) backups`);
+  const before=await totals();
+  await assert.rejects(send(2,{op:'payment.create',payer:'C',agency:'Fixture',cents:10}),/coverage/);
+  assert.deepEqual(await totals(),before);
+  await send(2,b);
+  const end=await latest();
+  const waiter=new pg.Client(config);
+  await waiter.connect();
+  try {
+    await waiter.query("select set_config('test.uid',$1,false)",[owner]);
+    await exec('begin');
+    assert.equal(await move(2,'frozen'),'3');
+    const pending=assert.rejects(send(2,b,randomUUID(),waiter),/writes paused/);
+    const until=Date.now()+4000;
+    while(!(await query('select pg_backend_pid()=any(pg_blocking_pids($1)) blocked',[waiter.processID]))[0].blocked){
+      assert.ok(Date.now()<until,'writer did not wait for freeze');
+      await new Promise(resolve=>setTimeout(resolve,15));
+    }
+    await exec('commit');
+    await pending;
+  } finally {
+    await exec('rollback');
+    await waiter.end();
+  }
+  await assert.rejects(move(3,'sheets',end),/reconciliation/);
+  while(await deliverOne(db,options)) { /* drain fixture only */ }
+  await assert.rejects(move(3,'sheets',initial),/reconciliation/);
+  await exec('begin');
+  await exec("update public.budget_items set notes='changed outside the writer'");
+  await assert.rejects(move(3,'sheets',end),/reconciliation/);
+  await exec('rollback');
+  await query("update auth.users set banned_until=now()+interval '1 day' where id=$1",[bob]);
+  assert.equal(await move(3,'sheets',end),'4');
+  await exec('update auth.users set banned_until=null');
+  await assert.rejects(send(4,b),/writes paused/);
+  await move(4,'frozen');
+  await move(5,'primary',end);
+  await assert.rejects(send(2,p),/writes paused/);
+  await login(alice);
+  assert.deepEqual(await send(6,p,key),payment);
+  assert.equal(await latest(),end);
+  console.log('Default off, coverage, concurrent freeze, rollback and stale request tests passed');
+}
