@@ -120,6 +120,9 @@ function ensureStyles() {
       box-shadow:0 24px 70px rgba(0,0,0,.45)
     }
     .supabase-auth-dialog .eyebrow{margin:0 0 5px;color:#d8b565;font-size:11px;font-weight:900;letter-spacing:.12em}
+    .supabase-auth-dialog summary{cursor:pointer;padding:12px 0;color:#f2d291;font-weight:bold}
+    .supabase-auth-dialog .profile-row{padding:14px 0;border-top:1px solid #46516a;overflow-wrap:anywhere}
+    .supabase-auth-dialog select{display:block;width:100%;min-height:44px;background:#161f30;color:white;font-size:16px;margin-top:6px}
     .supabase-auth-dialog h2{margin:0 0 8px;color:#f7f5ef;font-family:Georgia,serif}
     .supabase-auth-dialog p{color:#b4bdc9}
     .supabase-auth-dialog label{display:block;margin:16px 0 6px;color:#f7f5ef;font-size:13px;font-weight:800}
@@ -222,6 +225,73 @@ function signedOutMarkup() {
     <p class="supabase-auth-footnote">This device remembers the last email you used for convenience. The existing portal continues to work while signed out.</p>`;
 }
 
+let profileState = null;
+function profileMarkup(user) {
+  if (!profileState || profileState.user !== user.id || authBusy) return '';
+  const data = profileState.data;
+  const btn = (op, label, id = '') =>
+    `<button type="button" data-profile-op="${op}" data-target="${esc(id)}">${label}</button>`;
+  const actions = html => `<div class="supabase-auth-actions">${html}</div>`;
+  if (!data) return '<p>Profile linking is unavailable. Refresh access to retry.</p>';
+  if (data.mode === 'member') return '';
+  if (data.mode === 'guest') {
+    if (data.invite) return `<h3>Link your trip profile</h3>
+      <p>Accept only if you are <b>${esc(data.invite.name)}</b> on the Tennessee trip. This links your verified email to the profile. Expires ${esc(new Date(data.invite.expires).toLocaleDateString())}.</p>
+      ${actions(btn('accept','Accept and link',data.invite.id))}`;
+    if (data.waiting) return '<p>Your request is waiting for organizer approval. Refresh access to check for an invitation.</p>';
+    return `<h3>Request a profile</h3><p>For the Tennessee trip, enter the name the organizer knows you by. The organizer will see your verified email and name. No email is sent.</p>
+      <label for="profile-name">Your name</label><input id="profile-name" autocomplete="name" maxlength="80">
+      ${actions(btn('request','Request approval'))}`;
+  }
+  if (data.mode !== 'host') return '';
+  const available = data.profiles.filter(p => !p.email && (!p.invite || p.expired));
+  const requests = data.requests.map(r => `<section class="profile-row"><b>${esc(r.name)}</b><p>${esc(r.email)}</p>
+    <label>Existing profile<select><option value="">Choose a traveler</option>${available.map(p =>
+      `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
+    ${actions(btn('approve','Approve match',r.id)+btn('decline','Decline',r.id))}</section>`).join('');
+  const profiles = data.profiles.map(p => `<section class="profile-row"><b>${esc(p.name)}</b>
+    <p>${esc(p.email || 'No email on file')}${p.invite ? p.expired ? ' · Expired' : ' · Awaiting acceptance' : ''}</p>
+    ${p.invite && !p.expired ? actions(btn('cancel','Cancel invitation',p.invite))
+      : p.email ? actions(btn('invite',p.invite?'Renew invitation':'Create invitation',p.id)) : ''}</section>`).join('');
+  return `<details><summary>Traveler access · ${data.requests.length} requests</summary>
+    <p>Verify the name and email before approving. Invitations appear in Account for seven days. The traveler must accept. No email is sent.</p>
+    ${requests}<h3>Unlinked adults</h3>${profiles || '<p>All profiles are linked.</p>'}</details>`;
+}
+
+async function profileAction(button) {
+  if (authBusy || !currentSession?.user || profileState?.user !== currentSession.user.id) return;
+  const op = button.dataset.profileOp;
+  const target = button.dataset.target || null;
+  let detail = null;
+  if (op === 'request') {
+    detail = dialog.querySelector('#profile-name').value.trim();
+    if (!detail) return dialog.querySelector('#profile-name').focus();
+  }
+  if (op === 'approve') {
+    const select = button.closest('section').querySelector('select');
+    if (!select.value) return select.focus();
+    if (!window.confirm('Approve '+select.selectedOptions[0].textContent+' for '+button.closest('section').querySelector('p').textContent+'?')) return;
+    detail = select.value;
+  }
+  if (['decline','cancel'].includes(op) && !window.confirm('Close this request or invitation?')) return;
+  const revision = ++membershipRevision;
+  authBusy = true;
+  authMessage = 'Saving trip access…';
+  renderAccount();
+  try {
+    const result = await client.rpc('portal_profile', {op, target, detail});
+    if (result.error || !result.data?.ok) throw new Error('Profile action unavailable');
+    if (revision !== membershipRevision) return;
+    await refreshMemberships(true);
+  } catch {
+    if (revision !== membershipRevision) return;
+    authBusy = false;
+    profileState = null;
+    authMessage = 'Could not confirm this change. Refresh access to review the current status before retrying.';
+    renderAccount();
+  }
+}
+
 function renderAccount() {
   ensureUi();
   if (!dialog) return;
@@ -249,6 +319,7 @@ function renderAccount() {
       <h2 id="supabaseAuthTitle">Signed in</h2>
       <p class="supabase-auth-email">${esc(user.email || 'Verified account')}</p>
       ${memberships}
+      ${profileMarkup(user)}
       ${authMessage ? `<div class="supabase-auth-status" role="status">${esc(authMessage)}</div>` : ''}
       <div class="supabase-auth-actions">
         <button class="primary" type="button" data-auth-action="refresh" ${authBusy ? 'disabled' : ''}>Refresh access</button>
@@ -261,6 +332,7 @@ function renderAccount() {
 
 function bindDialogActions() {
   if (!dialog) return;
+  dialog.querySelectorAll('[data-profile-op]').forEach(button => button.addEventListener('click', () => profileAction(button)));
   dialog.querySelectorAll('[data-auth-action]').forEach(button => {
     button.addEventListener('click', async () => {
       const action = button.getAttribute('data-auth-action');
@@ -417,11 +489,12 @@ async function refreshMemberships(showMessage) {
   if (showMessage) renderAccount();
 
   try {
-    // The exposed RPC is SECURITY INVOKER. Its privilege-bearing implementation
-    // lives in the private schema and only matches the verified email in the JWT.
-    const claim = await client.rpc('claim_trip_invitations');
+    const user = currentSession.user.id;
+    profileState = null;
+    let profile;
+    try { profile = await client.rpc('portal_profile', {op:'status'}); } catch { profile = null; }
     if (revision !== membershipRevision) return [];
-    if (claim.error) console.warn('Trip invitation claim did not complete.', claim.error);
+    profileState = {user, data: profile?.error ? null : profile?.data};
 
     const membershipResult = await client
       .from('trip_members')
@@ -497,6 +570,7 @@ function applySession(session, unavailable = false) {
   reconnectNeeded = unavailable;
   currentSession = session?.user ? session : null;
   currentMemberships = [];
+  profileState = null;
   membershipRevision++;
   authBusy = false;
   if (currentSession) {
