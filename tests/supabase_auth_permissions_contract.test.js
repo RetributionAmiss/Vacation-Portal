@@ -59,7 +59,7 @@ assert(
   'Primary installed-app auth must not depend on a Safari magic-link redirect.'
 );
 assert(
-  auth.includes("client.rpc('claim_trip_invitations')"),
+  !auth.includes("client.rpc('claim_trip_invitations')") && auth.includes("client.rpc('portal_profile', {op:'status'})") && auth.includes('Accept and link'),
   'Signed-in users must claim only server-authorized trip invitations.'
 );
 assert(
