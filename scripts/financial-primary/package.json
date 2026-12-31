@@ -1,0 +1,1 @@
+{"name":"financial-readiness","private":true,"scripts":{"test":"bash test.sh"},"dependencies":{"pg":"8.16.3"}}
