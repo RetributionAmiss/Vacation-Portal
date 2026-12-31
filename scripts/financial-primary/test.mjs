@@ -277,6 +277,7 @@ async function exerciseControls(){
   // Install the same aggregate check used by the operator, without a second SQL copy.
   await exec('create view private.preview_readiness as '+readFileSync('scripts/financial-primary/readiness.sql','utf8'));
   await exec(readFileSync('scripts/financial-primary/controls.sql','utf8'));
+  await exec(readFileSync('scripts/financial-primary/sheet-control.sql','utf8'));
   const move=async(epoch,state,seq=null)=>(await query(
     'select private.preview_handoff($1,$2,$3) epoch',[epoch,state,seq]))[0].epoch;
   const send=(epoch,cmd,key=randomUUID(),client=db)=>client.query(
@@ -287,8 +288,10 @@ async function exerciseControls(){
     const [rights]=await query(`select has_table_privilege($1,'private.preview_control','UPDATE') change,
       has_function_privilege($1,'private.preview_handoff(bigint,text,bigint)','EXECUTE') switch,
       has_function_privilege($1,'private.preview_financial_write(bigint,uuid,jsonb)','EXECUTE') submit,
+      has_function_privilege($1,'private.preview_sheet_request(bigint,uuid,text,jsonb,text)','EXECUTE') sheet,
+      has_table_privilege($1,'private.preview_sheet_requests','UPDATE') resolve,
       has_function_privilege($1,'private.preview_apply(uuid,jsonb)','EXECUTE') bypass`,[role]);
-    assert.deepEqual(rights,{change:false,switch:false,submit:false,bypass:false});
+    assert.deepEqual(rights,{change:false,switch:false,submit:false,sheet:false,resolve:false,bypass:false});
   }
   await assert.rejects(send(0,b),/writes paused/);
   await assert.rejects(move(0,'primary',await latest()),/freeze first/);
@@ -355,5 +358,89 @@ async function exerciseControls(){
   await login(alice);
   assert.deepEqual(await send(6,p,key),payment);
   assert.equal(await latest(),end);
+  await exerciseSheetHandoff({move,send,latest});
   console.log('Default off, coverage, concurrent freeze, rollback and stale request tests passed');
+}
+
+async function exerciseSheetHandoff({move,send,latest}) {
+  const {dispatchSheet,resolveSheet}=await import('./sheet-writer.mjs');
+  const {runInNewContext}=await import('node:vm');
+  const workbook=[];
+  const sheet=runInNewContext(readFileSync('Budget.gs','utf8')+'\n saveBudget;',{
+    savePlannerRecordFast_(tab,column,prefix,values){
+      assert.deepEqual([tab,column,prefix],['Budget','Budget ID','BUDGET']);
+      workbook.push({...values});
+      return {ok:true};
+    }
+  });
+  const req=randomUUID();
+  const input={epoch:8,request:req,method:'saveBudget',values:{description:'Handoff',amount:17}};
+  const start=await latest();
+  await login(owner);
+  const prior=randomUUID();
+  await send(6,b,prior);
+  while(await deliverOne(db,options)) { /* synthetic transport */ }
+  const baseline=await latest();
+  assert.notEqual(start,baseline);
+  await move(6,'frozen');
+  await move(7,'sheets',baseline);
+  const second=new pg.Client(config);
+  await second.connect();
+  await second.query("select set_config('test.uid',$1,false)",[owner]);
+  try {
+    const dispatch=(data,fn=sheet)=>dispatchSheet(second,data,new Map([[data.method,fn]]));
+    await assert.rejects(dispatch({...input,request:prior}),/already handled/);
+    await assert.rejects(dispatch({...input,epoch:0}),/Sheets unavailable/);
+    await assert.rejects(dispatch({...input,method:'deletePlannerItem',values:{plannerName:'Meals'}}),/unsupported/);
+    await second.query("select set_config('test.uid',$1,false)",[alice]);
+    await assert.rejects(dispatch(input),/organizer/);
+    await second.query("select set_config('test.uid',$1,false)",[owner]);
+    assert.equal(workbook.length,0);
+    const cancelled={...input,request:randomUUID()};
+    await assert.rejects(dispatch(cancelled,async()=>({ok:false})),/unverified Sheet/);
+    await resolveSheet(second,cancelled,'absent');
+    await assert.rejects(dispatch(cancelled),/already handled/);
+    // Another connection freezes the portal during an external save. The
+    // workbook commits, but the reply never reaches the coordinator.
+    await assert.rejects(dispatch(input,async values=>{
+      await assert.rejects(dispatch(input),/unresolved/);
+      await assert.rejects(dispatch({...input,values:{amount:18}}),/conflict/);
+      await move(8,'frozen');
+      await assert.rejects(move(9,'primary',baseline),/unresolved/);
+      sheet(values);
+      throw Error('lost Sheet response');
+    }),/lost Sheet response/);
+    await assert.rejects(dispatch({...input,request:randomUUID()}),/Sheets unavailable/);
+    await assert.rejects(move(9,'sheets',baseline),/unresolved/);
+    await assert.rejects(resolveSheet(second,input,'unknown'),/invalid outcome/);
+    await resolveSheet(second,input,'applied');
+    await resolveSheet(second,input,'applied');
+    await assert.rejects(resolveSheet(second,input,'absent'),/conflict/);
+    await assert.rejects(move(9,'primary',baseline),/fresh backup/);
+    assert.deepEqual(workbook,[input.values]);
+    // Simulate the existing mirror after checking the persisted workbook row.
+    await query(`insert into public.budget_items(trip_id,legacy_id,description,amount_cents)
+      select trip_id,'Handoff',$1,$2 from public.rentals`,[workbook[0].description,workbook[0].amount*100]);
+    await enqueue();
+    const synced=await latest();
+    await assert.rejects(move(9,'primary',synced),/reconciliation/);
+    assert.equal(await deliverOne(db,options),true);
+    await move(9,'primary',synced);
+    await assert.rejects(send(10,b,req),/already handled/);
+    for(const method of ['saveBookingPayment','deleteBookingPayment','setBookingPaymentConfirmation',
+      'saveBookingPlan','savePaymentShares','savePaymentScheduleItem','deletePaymentScheduleItem',
+      'generatePaymentInstallments','saveBudget','deletePlannerItem']){
+      const values=method==='deletePlannerItem'?{plannerName:'Budget'}:{};
+      await assert.rejects(dispatch({method,epoch:10,request:randomUUID(),values}),/Sheets unavailable/);
+    }
+    await move(10,'frozen');
+    await move(11,'sheets',synced);
+    await assert.rejects(dispatch({...input,epoch:12}),/already handled/);
+    const clean={...input,epoch:12,request:randomUUID()};
+    await dispatch(clean);
+    assert.equal(workbook.length,2);
+    await assert.rejects(dispatch(clean),/already handled/);
+    assert.equal(workbook.length,2);
+    console.log('Sheets freeze, ambiguous reply, cross-writer replay and backup barriers passed');
+  } finally { await second.end(); }
 }
