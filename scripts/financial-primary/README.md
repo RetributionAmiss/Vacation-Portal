@@ -23,3 +23,14 @@ The runner creates a new password-protected cluster on loopback port 55480 and r
 Run only readiness.sql in a trusted read-only session. Require one result, one active booking plan, nonzero financial actors, no missing access, no pending backups and an exact backup match. Missing scope, SQL errors or any failed condition block promotion. This comparison uses the latest acknowledged journal entry. Independently verify the actual spreadsheet payload and compare the five operational tabs against a fresh database snapshot before any switch.
 
 Passing these checks alone does not authorize a switch. Require verified selection, payment actor coverage, reviewed server-side authorization, equivalent booking and installment writes, a tested rollback, retirement of competing Sheet writers and explicit release approval. An organizer cannot stand in for a traveler's account. The private prototype must never be exposed as a client RPC.
+
+## Rehearse the write controls
+
+The same test command runs controls.sql in the disposable cluster after the baseline tests. All control and write functions are private and owner-only. The fixture starts with Sheets selected at epoch 0. An epoch is the version of the authority setting. Every transition increments it, including a return to a previously selected source.
+
+1. Pause the current writer by moving to `frozen` with the expected epoch. The control row serializes transitions with writes. A stale request must refresh its state before another attempt.
+2. Drain the backup queue and reconcile the operational workbook against the latest delivered snapshot. The fixture simulates operator confirmation by supplying its sequence number. The database checks the sequence, snapshot and plan count. It cannot independently verify a workbook or stop Apps Script.
+3. Moving to `primary` additionally requires a verified selection and active account coverage. Every command checks the current epoch, verified account, membership and command permissions. New payers and recipients must also have coverage.
+4. To roll back, freeze again, reconcile committed changes and pass the newly verified sequence when selecting `sheets`. Missing account coverage does not prevent rollback. If reconciliation fails, stay frozen. Preserve outstanding request IDs and check receipts before retrying. Never submit a timed-out payment to the other writer automatically.
+
+This tests the database side only. There is no client endpoint, operational workbook lock or automatic failover. Production activation still requires the independent checks above.
