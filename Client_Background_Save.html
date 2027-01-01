@@ -249,6 +249,7 @@ quickSetGroceryBringing_=function(id,bringing){
 
 savePlannerForm=function(e,name){
   e.preventDefault();
+  if(name==='Budget'&&!financialWriter_.allow())return;
 
   const p=PLANNERS[name];
   const object=plannerObjectFromForm_(name);
@@ -269,22 +270,27 @@ savePlannerForm=function(e,name){
     delete payload[p.id];
   }
 
-  google.script.run
-    .withSuccessHandler(function(saved){
-      if(isLatestBackgroundSave_(saveId,saveKey)){
-        replaceOptimisticPlannerRecord_(name,localId,saved);
-        render();
-      }
-      completeBackgroundSave_(saveId,name+' item saved');
-    })
-    .withFailureHandler(function(error){
-      if(isLatestBackgroundSave_(saveId,saveKey)){
-        DATA[p.data]=previous;
-        render();
-      }
-      failBackgroundSave_(saveId,error,name+' item could not be saved');
-      toast(name+' item could not be saved: '+backgroundSaveMessage_(error),true);
-    })[p.save](payload);
+  const savedItem=function(saved){
+    if(isLatestBackgroundSave_(saveId,saveKey)){
+      replaceOptimisticPlannerRecord_(name,localId,saved);
+      render();
+    }
+    completeBackgroundSave_(saveId,name+' item saved');
+  };
+  const failedItem=function(error){
+    if(isLatestBackgroundSave_(saveId,saveKey)){
+      DATA[p.data]=previous;
+      render();
+    }
+    failBackgroundSave_(saveId,error,name+' item could not be saved');
+    toast(name+' item could not be saved: '+backgroundSaveMessage_(error),true);
+  };
+  if(name==='Budget'){
+    payload.requestId=paymentOptimisticId_('REQ');
+    financialWriter_.send(p.save,[financialWriter_.stamp(payload)],savedItem,failedItem);
+  }else{
+    google.script.run.withSuccessHandler(savedItem).withFailureHandler(failedItem)[p.save](payload);
+  }
 };
 
 saveRoomForm=function(e,cabinId,roomId){

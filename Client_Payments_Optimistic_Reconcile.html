@@ -117,6 +117,8 @@ function paymentOptimisticRebaseAfterSuccess_(job,data){
 }
 
 paymentOptimisticQueueWrite_=function(label,key,method,payload,successText){
+  if(!financialWriter_.allow())return;
+  payload=financialWriter_.stamp(paymentOptimisticPrepareMutation_(key,method,payload));
   const knownIds=paymentOptimisticKnownIds_(method,payload);
   const rollback=paymentOptimisticApply_(method,payload);
   const saveId=typeof beginBackgroundSave_==='function'
@@ -146,8 +148,7 @@ paymentOptimisticPump_=function(){
   const job=paymentOptimisticQueue_.jobs[0];
   paymentOptimisticQueue_.running=true;
 
-  google.script.run
-    .withSuccessHandler(function(data){
+  financialWriter_.send(job.method,[job.payload],function(data){
       paymentOptimisticQueue_.running=false;
 
       // Rebase the authoritative response first, then replay every later
@@ -164,8 +165,7 @@ paymentOptimisticPump_=function(){
       if(paymentOptimisticQueue_.jobs.length){
         paymentOptimisticPump_();
       }
-    })
-    .withFailureHandler(function(error){
+    },function(error){
       paymentOptimisticQueue_.running=false;
       const failedJobs=paymentOptimisticQueue_.jobs.splice(0);
 
@@ -195,6 +195,6 @@ paymentOptimisticPump_=function(){
           loadPaymentData_(true);
         }
       },400);
-    })[job.method](job.payload);
+    });
 };
 </script>

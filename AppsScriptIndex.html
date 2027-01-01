@@ -145,6 +145,15 @@
       <button type="button" class="mobile-dashboard-button" onclick="navigate('dashboard')"><span>🏠</span><span>Dashboard</span></button>
       <button type="button" class="mobile-more-button" onclick="openMobileSectionMenu_()"><span>☰</span><span>More</span></button>
     </div>
+    <style>
+      #financialWriter:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0;padding:4px 12px;border-radius:12px;background:#182338;color:#dce7f5;font-size:14px;line-height:1.4}
+      #financialWriter.writer-warning{color:#ffe0a0;border:1px solid #a88140}
+      #financialCheck{flex:none;min-height:44px;padding:7px 10px;border:0;background:transparent;color:#f1cf83;font-weight:700;cursor:pointer}
+    </style>
+    <div id="financialWriter" hidden data-writer="<?= getFinancialWriterStatus() ?>">
+      <span id="financialMessage" role="status"></span>
+      <button id="financialCheck" type="button">Check status</button>
+    </div>
     <main id="viewRoot"></main>
   </div>
 
@@ -252,5 +261,6 @@
   <?!= include('Client_Supabase_Payments_Budget_Read'); ?>
   <?!= include('Client_Supabase_Budget_Shadow_Write'); ?>
   <?!= include('Client_Supabase_Payment_Shadow_Write'); ?>
+  <?!= include('Client_Financial_Writer'); ?>
 </body>
 </html>
