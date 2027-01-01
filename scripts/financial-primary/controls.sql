@@ -27,6 +27,10 @@ begin
   elsif destination in ('primary','sheets') then
     if current_state.authority<>'frozen' then raise exception 'freeze first'; end if;
     perform 1 from public.trips where legacy_id='TRIP-2027-TN' for update;
+    if exists(select from private.preview_sheet_requests where outcome is null)
+      then raise exception 'unresolved Sheet request'; end if;
+    if exists(select from private.preview_sheet_requests where backup_floor>=reconciled_seq)
+      then raise exception 'fresh backup required'; end if;
     select * into strict audit from private.preview_readiness;
     if destination='primary' and (audit.financial_actors=0 or audit.missing_access<>0) then
       raise exception 'incomplete account coverage';
@@ -66,6 +70,8 @@ begin
     where financial_actors>0 and missing_access=0 and active_plans=1) then
     raise exception 'incomplete account coverage';
   end if;
+  if exists(select from private.preview_sheet_requests where request_id=req)
+    then raise exception 'request already handled by Sheets'; end if;
   result:=private.preview_apply(req,cmd);
   -- Include any new payer or recipient introduced by the command. A failed check
   -- rolls back the mutation, receipt and journal row as one transaction.

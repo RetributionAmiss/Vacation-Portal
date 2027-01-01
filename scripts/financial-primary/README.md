@@ -34,3 +34,14 @@ The same test command runs controls.sql in the disposable cluster after the base
 4. To roll back, freeze again, reconcile committed changes and pass the newly verified sequence when selecting `sheets`. Missing account coverage does not prevent rollback. If reconciliation fails, stay frozen. Preserve outstanding request IDs and check receipts before retrying. Never submit a timed-out payment to the other writer automatically.
 
 This tests the database side only. There is no client endpoint, operational workbook lock or automatic failover. Production activation still requires the independent checks above.
+
+## Coordinate Sheets operations during a freeze
+
+The isolated organizer exercise uses a second PostgreSQL connection and the repository's saveBudget function with an in-memory storage adapter. No Google account, spreadsheet or portal session is used. This exercises the handoff protocol. It does not install guards in deployed Apps Script.
+
+- Reserve a unique request ID under the same control lock used by primary writes and handoffs. Commit that reservation on a dedicated autocommit connection **before** calling a trusted handler. Never wrap the external call in a database transaction.
+- Both writers reject IDs already handled by the other. If a response is missing, keep the request unresolved. A freeze can still start, but neither writer can resume until all outstanding requests are resolved.
+- Check the persisted row and confirm the original invocation has stopped. Record the same request, actor, epoch, method and JSON values with an outcome of applied or absent. A timeout alone proves neither. A confirmed absence retires the ID. Recovery with an unavailable original organizer remains an operator escalation.
+- After an applied result, synchronize the Sheet change, capture and deliver a new snapshot, then verify workbook parity before requesting a handoff. The sequence check enforces ordering. It cannot verify the external workbook itself.
+
+The test checks denial for ten financial operations while primary is selected. Only Budget save uses a real Apps Script entry point in the fixture. Before live use, integrate every financial entry point, including confirmation, installment generation and generic Budget deletion, preserve server-side actor authorization and cover all other writers. Direct spreadsheet edits bypass these controls. Never put credentials or session tokens in reservation payloads.
