@@ -45,3 +45,16 @@ The isolated organizer exercise uses a second PostgreSQL connection and the repo
 - After an applied result, synchronize the Sheet change, capture and deliver a new snapshot, then verify workbook parity before requesting a handoff. The sequence check enforces ordering. It cannot verify the external workbook itself.
 
 The test checks denial for ten financial operations while primary is selected. Only Budget save uses a real Apps Script entry point in the fixture. Before live use, integrate every financial entry point, including confirmation, installment generation and generic Budget deletion, preserve server-side actor authorization and cover all other writers. Direct spreadsheet edits bypass these controls. Never put credentials or session tokens in reservation payloads.
+
+## Apps Script financial endpoint guard
+
+Leave the script property `FINANCIAL_SHEET_WRITER_V1` unset. The live client does not send financial epochs yet. The private transition helper has no browser entry point. Do not enable it on the live portal or edit the property manually.
+
+The six booking and payment mutations, confirmation, installment generation, Budget save and Budget deletion check the property while holding the shared script lock. Pending spreadsheet operations flush before lock release. This adds serialization to confirmation and installment generation even in legacy mode. Other planner operations keep their existing lock behavior.
+
+- Missing property preserves current clients. Malformed state fails closed.
+- A frozen version blocks all ten entry points, including cached retries. A waiting operation reads the state after acquiring the lock.
+- A versioned Sheets state accepts only an exact numeric financialEpoch on the request. Budget deletion takes the version as its third argument. Existing authorization checks still apply.
+- The private transition helper compares the current epoch and increments it under the same lock. It only allows switching between frozen and Sheets, starting with a freeze. Never clear the property to resume writes after a freeze.
+
+Run `node tests/financial_endpoint_guards.test.js` to exercise Apps Script functions with a synthetic script lock, properties, cache and workbook. This local guard does not contact PostgreSQL, create request reservations or establish workbook parity. Before activation, a trusted coordinator must drain both writers, verify reconciliation and coordinate the independent versions. Client support, preview validation and explicit activation remain outstanding. Older deployments and direct workbook changes bypass this guard.

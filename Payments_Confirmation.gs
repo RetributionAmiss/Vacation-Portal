@@ -45,6 +45,12 @@ function paymentConfirmationActor_(values, record) {
 }
 
 function setBookingPaymentConfirmation(values) {
+  return withPortalMutationLock_(function() {
+    return setBookingPaymentConfirmationUnlocked_(values);
+  }, {epoch: values && values.financialEpoch});
+}
+
+function setBookingPaymentConfirmationUnlocked_(values) {
   ensurePortalSchemaCurrent_();
   ensurePaymentConfirmationColumns_();
 
