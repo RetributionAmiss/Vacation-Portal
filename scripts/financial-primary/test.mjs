@@ -257,6 +257,12 @@ const audit=()=>query(readFileSync('scripts/financial-primary/readiness.sql','ut
 assert.deepEqual(await audit(),{financial_actors:'2',missing_access:'0',active_plans:'1',pending_backups:'0',backup_matches:true});
 await exec("update auth.users set banned_until=now()+interval '1 day' where id='"+alice+"'");
 assert.equal((await audit()).missing_access,'1');
+const [projection]=await query(readFileSync('scripts/financial-primary/workbook.sql','utf8'));
+assert.equal(projection.payment_links,true);
+for(const [domain,width] of Object.entries({plans:9,shares:12,schedule:12,payments:16,budget:12})){
+  assert.ok(projection[domain].length>0);
+  assert.ok(projection[domain].every(row=>row.length===width));
+}
 const mapping={booking_plans:'plans',booking_plan_travelers:'booking_links',payment_shares:'shares',
   payment_schedules:'schedule',payments:'payment_records',budget_items:'budget_records',budget_item_travelers:'budget_links'};
 for(const name of Object.keys(mapping).reverse()) await exec('delete from public.'+name);

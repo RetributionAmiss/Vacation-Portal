@@ -68,3 +68,24 @@ Check status reads the server mode and version only. It never changes the writer
 Run `node tests/financial_client.test.js` for client and transport checks. For an isolated preview, verify the banner on Money, Payments and Budget, including on mobile. Pause the preview after opening a draft and confirm that stale saves roll back. Reopen before testing the next version.
 
 The payment queue retries once only after the exact pre-write lock timeout, using the same request ID and payload for a new payment, new installment or version-checked mutation. Budget writes lack record versions and are never replayed automatically. Confirmations and batch generation also require manual review after errors. After a lost reply, compare the latest records before attempting another entry.
+
+## Compare the five operational tabs
+
+Use a trusted read-only session. Capture the complete used ranges of Booking Plans,
+Payment Shares, Payment Schedule, Payments and Budget together, including headers.
+Read unformatted values with numeric date serials. Run workbook.sql once against
+the same trip, then repeat the workbook capture. Check the workbook identity, grid
+bounds and timezone before using the results. Do not commit or log the inputs.
+
+Pipe one private JSON object into `node scripts/financial-primary/workbook.cjs`.
+Supply `timeZone` from workbook metadata, `before` and `after` keyed by the exact tab
+names with row arrays, and `records` containing the SQL result array. The command
+returns counts and mismatch categories. Any nonzero exit, partial read or stale
+capture blocks release. Missing confirmation columns on a 12-column Payments
+sheet are compared as blanks. Timestamps use New York wall time at millisecond
+precision. This cannot distinguish the repeated hour when daylight saving ends.
+
+This compares the five tab projections for the finalized cabin and trip Budget.
+It does not validate unrelated tables, authenticate the source of a capture or
+lock either system. Run it again under a coordinated freeze before any handoff.
+The backup readback and account coverage checks are separate requirements.
