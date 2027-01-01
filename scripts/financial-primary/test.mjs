@@ -278,15 +278,25 @@ async function exerciseControls(){
   await exec('create view private.preview_readiness as '+readFileSync('scripts/financial-primary/readiness.sql','utf8'));
   await exec(readFileSync('scripts/financial-primary/controls.sql','utf8'));
   await exec(readFileSync('scripts/financial-primary/sheet-control.sql','utf8'));
-  const move=async(epoch,state,seq=null)=>(await query(
-    'select private.preview_handoff($1,$2,$3) epoch',[epoch,state,seq]))[0].epoch;
+  // Read the simulated worksheet by physical range, independent of journal contents.
+  function readBackup(seq) {
+    if(seq===null)return null;
+    const n=BigInt(seq)+1n;
+    for(const [url,values] of rows){
+      const range=decodeURIComponent(new URL(url).pathname.split('/').pop());
+      if(range==='FinancialBackup!A'+n+':Z'+n && values.length===1)return structuredClone(values[0]);
+    }
+    return null;
+  }
+  const move=async(epoch,state,seq=null,row=readBackup(seq))=>(await query(
+    'select private.preview_handoff($1,$2,$3,$4) epoch',[epoch,state,seq,row]))[0].epoch;
   const send=(epoch,cmd,key=randomUUID(),client=db)=>client.query(
     'select private.preview_financial_write($1,$2,$3) result',[epoch,key,JSON.stringify(cmd)])
     .then(r=>r.rows[0].result);
   const latest=async()=>(await query('select max(seq) n from private.financial_journal'))[0].n;
   for(const role of ['anon','authenticated','service_role']){
     const [rights]=await query(`select has_table_privilege($1,'private.preview_control','UPDATE') change,
-      has_function_privilege($1,'private.preview_handoff(bigint,text,bigint)','EXECUTE') switch,
+      has_function_privilege($1,'private.preview_handoff(bigint,text,bigint,text[])','EXECUTE') switch,
       has_function_privilege($1,'private.preview_financial_write(bigint,uuid,jsonb)','EXECUTE') submit,
       has_function_privilege($1,'private.preview_sheet_request(bigint,uuid,text,jsonb,text)','EXECUTE') sheet,
       has_table_privilege($1,'private.preview_sheet_requests','UPDATE') resolve,
@@ -301,6 +311,12 @@ async function exerciseControls(){
   await assert.rejects(move(1,'primary',initial),/coverage/);
   await exec('update public.trip_members set active=true');
   await assert.rejects(move(1,'primary'),/reconciliation/);
+  const original=readBackup(initial);
+  assert.ok(original?.length>=4);
+  for(const bad of [null,[],original.slice(0,-1),[...original,'extra'],
+      ...original.map((_,i)=>original.map((cell,j)=>i===j?cell+'x':cell))]){
+    await assert.rejects(move(1,'primary',initial,bad),/backup readback mismatch/);
+  }
   assert.equal(await move(1,'primary',initial),'2');
   await assert.rejects(send(null,b),/writes paused/);
   await login(alice);
@@ -349,6 +365,22 @@ async function exerciseControls(){
   await assert.rejects(move(3,'sheets',end),/reconciliation/);
   await exec('rollback');
   await query("update auth.users set banned_until=now()+interval '1 day' where id=$1",[bob]);
+  // Verify chunk boundaries and ordering with an oversized UTF-8 fixture.
+  await exec('begin');
+  try {
+    await exec("update public.budget_items set notes=repeat('café',7500)");
+    await enqueue();
+    assert.equal(await deliverOne(db,options),true);
+    const wide=await latest();
+    const swapped=readBackup(wide);
+    assert.ok(swapped.length>=5);
+    [swapped[3],swapped[4]]=[swapped[4],swapped[3]];
+    await exec('savepoint corrupted');
+    await assert.rejects(move(3,'sheets',wide,swapped),/backup readback mismatch/);
+    await exec('rollback to corrupted');
+    assert.equal(await move(3,'sheets',wide),'4');
+  } finally { await exec('rollback'); }
+  await assert.rejects(move(3,'sheets',end,original),/backup readback mismatch/);
   assert.equal(await move(3,'sheets',end),'4');
   await exec('update auth.users set banned_until=null');
   await assert.rejects(send(4,b),/writes paused/);
