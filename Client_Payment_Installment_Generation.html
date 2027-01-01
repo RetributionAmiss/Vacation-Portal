@@ -230,6 +230,7 @@ function saveGeneratedPaymentInstallments_(event,cabinId){
   if(!localRows.length){toast('No installments could be generated from the saved traveler shares.',true);return;}
 
   withOrganizerAuthorization_(function(){
+    if(!financialWriter_.allow())return;
     const previous=(paymentState_.schedule||[]).map(function(row){return Object.assign({},row);});
     paymentState_.schedule=previous.concat(localRows);
     paymentPersistVisibleSnapshot_();
@@ -251,6 +252,7 @@ function saveGeneratedPaymentInstallments_(event,cabinId){
         }
       })
       .withFailureHandler(function(error){
+        financialWriter_.failed(error);
         paymentState_.schedule=previous;
         paymentPersistVisibleSnapshot_();
         if(currentView==='payments'||currentView==='money') render();
@@ -261,12 +263,12 @@ function saveGeneratedPaymentInstallments_(event,cabinId){
           toast(error&&error.message?error.message:String(error),true);
         }
       })
-      .generatePaymentInstallments(organizerAuthorizationValues_({
+      .generatePaymentInstallments(financialWriter_.stamp(organizerAuthorizationValues_({
         cabinId:cabinId,
         recipientType:recipient.recipientType,
         recipientTravelerId:recipient.recipientTravelerId,
         milestones:milestones
-      }));
+      })));
   });
 }
 

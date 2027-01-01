@@ -103,6 +103,8 @@ function setBookingPaymentConfirmationClient_(paymentId,confirmed){
   };
 
   function persist(payload,source){
+    if(!financialWriter_.allow())return;
+    payload=financialWriter_.stamp(payload);
     const previous={
       status:String(row['Confirmation Status']||''),
       source:String(row['Confirmation Source']||''),
@@ -137,6 +139,7 @@ function setBookingPaymentConfirmationClient_(paymentId,confirmed){
         }
       })
       .withFailureHandler(function(error){
+        financialWriter_.failed(error);
         paymentConfirmationRestoreLocal_(row,previous);
         paymentPersistVisibleSnapshot_();
         if(currentView==='payments') render();

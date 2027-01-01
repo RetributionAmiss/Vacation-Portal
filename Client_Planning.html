@@ -510,6 +510,7 @@ function savePlannerForm(e,name){
 }
 
 function deletePlannerItem_(name,id){
+  if(name==='Budget'&&!financialWriter_.allow())return;
   const p=PLANNERS[name];
   const previous=(DATA[p.data]||[]).map(function(row){
     return Object.assign({},row);
@@ -521,11 +522,12 @@ function deletePlannerItem_(name,id){
 
   closeModal();
   render();
-  toast(name+' item removed. Syncing in the background…');
+  toast(name==='Budget'?'Removing Budget item…':name+' item removed. Syncing in the background…');
 
-  google.script.run
-    .withSuccessHandler(function(){})
+  const runner=google.script.run
+    .withSuccessHandler(function(){if(name==='Budget')toast('Budget item removed.');})
     .withFailureHandler(function(error){
+      if(name==='Budget')financialWriter_.failed(error);
       DATA[p.data]=previous;
       render();
       toast(
@@ -533,7 +535,8 @@ function deletePlannerItem_(name,id){
         (error&&error.message?error.message:String(error)),
         true
       );
-    })
-    .deletePlannerItem(name,id);
+    });
+  if(name==='Budget'&&financialWriter_.epoch!==null)runner.deletePlannerItem(name,id,financialWriter_.epoch);
+  else runner.deletePlannerItem(name,id);
 }
 </script>

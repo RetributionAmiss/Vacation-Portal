@@ -1,0 +1,106 @@
+<script>
+const financialWriter_=(function(){
+  const panel=document.getElementById('financialWriter');
+  const message=document.getElementById('financialMessage');
+  const button=document.getElementById('financialCheck');
+  // Pin edits to the original page. Never upgrade a draft to a later version.
+  const token=panel.dataset.writer;
+  const match=/^sheets:([1-9][0-9]*)$/.exec(token);
+  const epoch=match?Number(match[1]):null;
+  const valid=token==='legacy:0'||Number.isSafeInteger(epoch);
+  let changed=false,unreachable=false,notice='';
+  function explanation(){
+    if(changed)return 'Financial access changed. Reopen the portal and review the latest entries before saving.';
+    if(/^frozen:/.test(token))return 'Financial saves are paused. Reopen the portal after updates resume.';
+    if(!valid)return 'Save status unavailable. Reopen the portal before making changes.';
+    if(unreachable)return 'Could not verify financial saves. Check status again before editing.';
+    return '';
+  }
+  function paint(){
+    panel.hidden=!['payments','budget','money'].includes(currentView);
+    const warning=explanation()||notice;
+    panel.classList.toggle('writer-warning',!!warning);
+    message.textContent=warning||'Saves to Google Sheets';
+  }
+  function allow(){
+    const reason=explanation();
+    if(reason){paint();toast(reason,true);return false;}
+    return true;
+  }
+  function stamp(values){
+    const copy=Object.assign({},values);
+    delete copy.financialEpoch;
+    if(epoch!==null)copy.financialEpoch=epoch;
+    return copy;
+  }
+  function check(){
+    if(button.disabled)return;
+    button.disabled=true;
+    button.textContent='Checking…';
+    let done=false;
+    const timeout=setTimeout(()=>finish(null),15000);
+    function finish(status){
+      if(done)return;
+      done=true;
+      clearTimeout(timeout);
+      button.disabled=false;
+      button.textContent='Check status';
+      unreachable=!status||status==='unavailable';
+      if(!unreachable&&status!==token)changed=true;
+      paint();
+    }
+    try{
+      google.script.run.withSuccessHandler(finish).withFailureHandler(()=>finish(null)).getFinancialWriterStatus();
+    }catch(error){finish(null);}
+  }
+  function failed(error){
+    const text=String(error&&error.message||error);
+    if(/FINANCE_PAUSED:|DATA_CONFLICT:/.test(text))changed=true;
+    else if(/SAVE_BUSY:/.test(text))notice='The portal is busy. Review your entry and try again.';
+    else notice='A save could not be confirmed. Check the latest records before entering it again.';
+    paint();
+  }
+  function send(method,args,success,failure){
+    // Budget rows have no server version. Delayed replays could overwrite another edit.
+    const payload=args[0];
+    const create=(method==='saveBookingPayment'||method==='savePaymentScheduleItem')&&!payload.id;
+    const retryable=method!=='saveBudget'&&payload.requestId&&(create||payload.expectedUpdatedAt);
+    let retried=false;
+    function attempt(){
+      if(explanation()){failure(Error(explanation()));return;}
+      function handle(error){
+        const text=String(error&&error.message||error);
+        // The shared lock rejects this request before entering the write callback.
+        if(!retried&&retryable&&/^(?:(?:Error|Exception): )?SAVE_BUSY: Another family update is still being saved\. Please try again\.$/.test(text)){
+          retried=true;
+          setTimeout(attempt,650);
+          return;
+        }
+        failed(error);
+        failure(error);
+      }
+      try{
+        google.script.run.withSuccessHandler(function(result){
+          if(notice.startsWith('The portal is busy')){notice='';paint();}
+          success(result);
+        }).withFailureHandler(handle)[method](...args);
+      }catch(error){handle(error);}
+    }
+    attempt();
+  }
+  // Payments and Money have early-return renderers. Observe the final renderer
+  // after the portal has installed every view, including mobile navigation.
+  const renderView=render;
+  render=function(){
+    const result=renderView.apply(this,arguments);
+    paint();
+    return result;
+  };
+  paint();
+  button.onclick=check;
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden&&!panel.hidden)check();
+  });
+  return {allow,stamp,paint,failed,send,epoch};
+})();
+</script>

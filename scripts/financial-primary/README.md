@@ -48,7 +48,7 @@ The test checks denial for ten financial operations while primary is selected. O
 
 ## Apps Script financial endpoint guard
 
-Leave the script property `FINANCIAL_SHEET_WRITER_V1` unset. The live client does not send financial epochs yet. The private transition helper has no browser entry point. Do not enable it on the live portal or edit the property manually.
+Leave the script property `FINANCIAL_SHEET_WRITER_V1` unset. The client accepts legacy mode and pins a versioned Sheets session to the epoch in the initial page. The private transition helper has no browser entry point. Do not enable it on the live portal or edit the property manually.
 
 The six booking and payment mutations, confirmation, installment generation, Budget save and Budget deletion check the property while holding the shared script lock. Pending spreadsheet operations flush before lock release. This adds serialization to confirmation and installment generation even in legacy mode. Other planner operations keep their existing lock behavior.
 
@@ -57,4 +57,12 @@ The six booking and payment mutations, confirmation, installment generation, Bud
 - A versioned Sheets state accepts only an exact numeric financialEpoch on the request. Budget deletion takes the version as its third argument. Existing authorization checks still apply.
 - The private transition helper compares the current epoch and increments it under the same lock. It only allows switching between frozen and Sheets, starting with a freeze. Never clear the property to resume writes after a freeze.
 
-Run `node tests/financial_endpoint_guards.test.js` to exercise Apps Script functions with a synthetic script lock, properties, cache and workbook. This local guard does not contact PostgreSQL, create request reservations or establish workbook parity. Before activation, a trusted coordinator must drain both writers, verify reconciliation and coordinate the independent versions. Client support, preview validation and explicit activation remain outstanding. Older deployments and direct workbook changes bypass this guard.
+Run `node tests/financial_endpoint_guards.test.js` to exercise Apps Script functions with a synthetic script lock, properties, cache and workbook. This local guard does not contact PostgreSQL, create request reservations or establish workbook parity. Before activation, a trusted coordinator must drain both writers, verify reconciliation and coordinate the independent versions. Preview validation of the complete client and explicit activation remain outstanding. Older deployments and direct workbook changes bypass this guard.
+
+## Financial client checks
+
+Check status reads the server mode and version only. It never changes the writer, refreshes a ledger or resubmits a save. A changed version requires reopening the portal. The server remains responsible for enforcing the current mode and permissions. Keep the writer property unset in production.
+
+Run `node tests/financial_client.test.js` for client and transport checks. For an isolated preview, verify the banner on Money, Payments and Budget, including on mobile. Pause the preview after opening a draft and confirm that stale saves roll back. Reopen before testing the next version.
+
+The payment queue retries once only after the exact pre-write lock timeout, using the same request ID and payload for a new payment, new installment or version-checked mutation. Budget writes lack record versions and are never replayed automatically. Confirmations and batch generation also require manual review after errors. After a lost reply, compare the latest records before attempting another entry.

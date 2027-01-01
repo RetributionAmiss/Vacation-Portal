@@ -228,3 +228,13 @@ function rememberMutationResult_(scope, requestId, result, ttlSeconds) {
 
   return result;
 }
+
+// Public status contains only the write mode and its version. It grants no access.
+function getFinancialWriterStatus() {
+  try {
+    const state = financialSheetState_();
+    return state.mode + ':' + state.epoch;
+  } catch (error) {
+    return 'unavailable';
+  }
+}
