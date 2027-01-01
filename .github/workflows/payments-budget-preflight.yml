@@ -15,6 +15,7 @@ jobs:
         with:
           node-version: '22'
       - run: node tests/payments_budget_preflight.test.js
+      - run: node tests/financial_endpoint_guards.test.js
       - run: node tests/payments_budget_shadow_seed.test.js
       - run: node tests/payments_budget_shadow_runtime.test.js
       - run: node tests/payments_budget_primary_read.test.js

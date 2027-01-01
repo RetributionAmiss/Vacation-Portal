@@ -11,7 +11,7 @@ function plannerDefinitionForDelete_(plannerName) {
   return definition;
 }
 
-function deletePlannerItem(plannerName, id) {
+function deletePlannerItem(plannerName, id, financialEpoch) {
   const definition = plannerDefinitionForDelete_(plannerName);
 
   return withPortalMutationLock_(function() {
@@ -32,14 +32,14 @@ function deletePlannerItem(plannerName, id) {
     }
 
     return result;
-  });
+  }, definition.sheet === 'Budget' ? {epoch: financialEpoch} : null);
 }
 
 function deletePlannerRecord_(sheetName, idHeader, id) {
   return withPortalMutationLock_(function() {
     deleteById_(sheetName, idHeader, id);
     return getPortalData();
-  });
+  }, sheetName === 'Budget' ? {epoch: undefined} : null);
 }
 
 function savePlannerRecord_(sheetName, idHeader, prefix, values) {
@@ -50,7 +50,7 @@ function savePlannerRecord_(sheetName, idHeader, prefix, values) {
     if (values[idHeader]) updateById_(sheetName, idHeader, id, record);
     else appendObject_(sheetName, record);
     return getPortalData();
-  });
+  }, sheetName === 'Budget' ? {epoch: values && values.financialEpoch} : null);
 }
 
 function savePlannerRecordFast_(sheetName, idHeader, prefix, values) {
@@ -58,7 +58,7 @@ function savePlannerRecordFast_(sheetName, idHeader, prefix, values) {
   const requestId = normalizeMutationRequestId_(values.requestId);
   const scope = 'planner-' + String(sheetName || '');
 
-  if (requestId) {
+  if (sheetName !== 'Budget' && requestId) {
     const cached = readMutationResult_(scope, requestId);
     if (cached) return cached;
   }
@@ -77,7 +77,7 @@ function savePlannerRecordFast_(sheetName, idHeader, prefix, values) {
     );
     rememberMutationResult_(scope, requestId, result, 1800);
     return result;
-  });
+  }, sheetName === 'Budget' ? {epoch: values.financialEpoch} : null);
 }
 
 function savePlannerRecordFastUnlocked_(sheetName, idHeader, prefix, values) {
@@ -128,7 +128,7 @@ function savePlannerRecordFastUnlocked_(sheetName, idHeader, prefix, values) {
 function deletePlannerRecordFast_(sheetName, idHeader, id) {
   return withPortalMutationLock_(function() {
     return deletePlannerRecordFastUnlocked_(sheetName, idHeader, id);
-  });
+  }, sheetName === 'Budget' ? {epoch: undefined} : null);
 }
 
 function deletePlannerRecordFastUnlocked_(sheetName, idHeader, id) {

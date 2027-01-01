@@ -217,17 +217,14 @@ function normalizePaymentShareRows_(cabinId, values, existingRows) {
 }
 
 function savePaymentShares(values) {
-  ensurePaymentSheets_();
   values = values || {};
   assertOrganizerFromValues_(values);
 
   const requestId = normalizeMutationRequestId_(values.requestId);
   const scope = 'payment-shares-' + String(values.cabinId || '');
-  if (requestId && readMutationResult_(scope, requestId)) {
-    return buildPaymentData_();
-  }
 
   return withPortalMutationLock_(function() {
+    ensurePaymentSheets_();
     if (requestId && readMutationResult_(scope, requestId)) {
       return buildPaymentData_();
     }
@@ -261,21 +258,18 @@ function savePaymentShares(values) {
 
     rememberMutationResult_(scope, requestId, {ok: true}, 1800);
     return buildPaymentData_();
-  });
+  }, {epoch: values.financialEpoch});
 }
 
 function saveBookingPlan(values) {
-  ensurePaymentSheets_();
   values = values || {};
   assertOrganizerFromValues_(values);
 
   const requestId = normalizeMutationRequestId_(values.requestId);
   const scope = 'booking-plan-' + String(values.cabinId || '');
-  if (requestId && readMutationResult_(scope, requestId)) {
-    return buildPaymentData_();
-  }
 
   return withPortalMutationLock_(function() {
+    ensurePaymentSheets_();
     if (requestId && readMutationResult_(scope, requestId)) {
       return buildPaymentData_();
     }
@@ -352,7 +346,7 @@ function saveBookingPlan(values) {
 
     rememberMutationResult_(scope, requestId, {ok: true}, 1800);
     return buildPaymentData_();
-  });
+  }, {epoch: values.financialEpoch});
 }
 
 function paymentScheduleRecord_(id) {
@@ -399,17 +393,14 @@ function normalizePaymentRecipient_(cabinId, values) {
 }
 
 function savePaymentScheduleItem(values) {
-  ensurePaymentSheets_();
   values = values || {};
   assertOrganizerFromValues_(values);
 
   const requestId = normalizeMutationRequestId_(values.requestId);
   const scope = 'payment-schedule-' + String(values.cabinId || '');
-  if (requestId && readMutationResult_(scope, requestId)) {
-    return buildPaymentData_();
-  }
 
   return withPortalMutationLock_(function() {
+    ensurePaymentSheets_();
     if (requestId && readMutationResult_(scope, requestId)) {
       return buildPaymentData_();
     }
@@ -465,15 +456,15 @@ function savePaymentScheduleItem(values) {
 
     rememberMutationResult_(scope, requestId, {ok: true}, 1800);
     return buildPaymentData_();
-  });
+  }, {epoch: values.financialEpoch});
 }
 
 function deletePaymentScheduleItem(values) {
-  ensurePaymentSheets_();
   values = values && typeof values === 'object' ? values : {id: values};
   assertOrganizerFromValues_(values);
 
   return withPortalMutationLock_(function() {
+    ensurePaymentSheets_();
     const record = paymentScheduleRecord_(values.id);
     if (!record) throw new Error('That scheduled payment could not be found.');
 
@@ -494,7 +485,7 @@ function deletePaymentScheduleItem(values) {
 
     deleteById_('Payment Schedule', 'Schedule ID', record['Schedule ID']);
     return buildPaymentData_();
-  });
+  }, {epoch: values.financialEpoch});
 }
 
 function bookingPaymentRecord_(id) {
@@ -530,13 +521,13 @@ function paymentWriteMode_(values, existing, requestedPayerId) {
 }
 
 function saveBookingPayment(values) {
-  ensurePaymentSheets_();
   values = values || {};
 
   const requestId = normalizeMutationRequestId_(values.requestId);
   const scope = 'booking-payment-' + String(values.cabinId || '');
 
   return withPortalMutationLock_(function() {
+    ensurePaymentSheets_();
     const cabin = paymentCabin_(values.cabinId);
     const travelerMap = paymentTravelerMap_();
     const paidByTravelerId = String(values.paidByTravelerId || '').trim();
@@ -614,14 +605,14 @@ function saveBookingPayment(values) {
 
     rememberMutationResult_(scope, requestId, {ok: true}, 1800);
     return buildPaymentData_();
-  });
+  }, {epoch: values.financialEpoch});
 }
 
 function deleteBookingPayment(values) {
-  ensurePaymentSheets_();
   values = values && typeof values === 'object' ? values : {id: values};
 
   return withPortalMutationLock_(function() {
+    ensurePaymentSheets_();
     const record = bookingPaymentRecord_(values.id);
     if (!record) throw new Error('That payment record could not be found.');
 
@@ -634,5 +625,5 @@ function deleteBookingPayment(values) {
 
     deleteById_('Payments', 'Payment ID', record['Payment ID']);
     return buildPaymentData_();
-  });
+  }, {epoch: values.financialEpoch});
 }

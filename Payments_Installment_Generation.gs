@@ -67,6 +67,12 @@ function appendGeneratedPaymentScheduleRows_(rows) {
 }
 
 function generatePaymentInstallments(values) {
+  return withPortalMutationLock_(function() {
+    return generatePaymentInstallmentsUnlocked_(values);
+  }, {epoch: values && values.financialEpoch});
+}
+
+function generatePaymentInstallmentsUnlocked_(values) {
   ensurePaymentSheets_();
   values = values || {};
   assertOrganizerFromValues_(values);

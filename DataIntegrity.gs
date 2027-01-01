@@ -1,7 +1,36 @@
 const DATA_INTEGRITY_LOCK_TIMEOUT_MS_ = 20000;
 const DATA_CONFLICT_CODE_ = 'DATA_CONFLICT';
 
-function withPortalMutationLock_(callback) {
+// Script-only control. Missing property preserves legacy Sheets operation.
+// Never infer authority from a caller's epoch, Planning As or a device ID.
+function financialSheetState_() {
+  const raw = PropertiesService.getScriptProperties().getProperty('FINANCIAL_SHEET_WRITER_V1');
+  if (raw === null) return {mode: 'legacy', epoch: 0};
+  const match = /^(frozen|sheets):([1-9][0-9]*)$/.exec(raw);
+  if (!match || !Number.isSafeInteger(Number(match[2]))) {
+    throw new Error('FINANCE_PAUSED: Financial write settings need review.');
+  }
+  return {mode: match[1], epoch: Number(match[2])};
+}
+
+// Private operator primitive only. No client endpoint or automatic switch.
+function transitionFinancialSheetWriter_(expectedEpoch, nextMode) {
+  return withPortalMutationLock_(function() {
+    const current = financialSheetState_();
+    if (expectedEpoch !== current.epoch) throw new Error('stale financial writer version');
+    const allowed = current.mode === 'frozen' ? 'sheets' : 'frozen';
+    if (nextMode !== allowed || !Number.isSafeInteger(current.epoch + 1)) {
+      throw new Error('invalid financial writer transition');
+    }
+    const epoch = current.epoch + 1;
+    PropertiesService.getScriptProperties().setProperty(
+      'FINANCIAL_SHEET_WRITER_V1', nextMode + ':' + epoch
+    );
+    return epoch;
+  });
+}
+
+function withPortalMutationLock_(callback, financialWrite) {
   if (typeof callback !== 'function') {
     throw new Error('A mutation callback is required.');
   }
@@ -12,7 +41,18 @@ function withPortalMutationLock_(callback) {
   }
 
   try {
-    return callback();
+    if (!financialWrite) return callback();
+    const current = financialSheetState_();
+    if (current.mode !== 'legacy' &&
+        (current.mode !== 'sheets' || current.epoch !== financialWrite.epoch)) {
+      throw new Error('FINANCE_PAUSED: Financial updates are paused or out of date. Refresh before retrying.');
+    }
+    try {
+      return callback();
+    } finally {
+      // Commit pending spreadsheet operations before another execution freezes writes.
+      SpreadsheetApp.flush();
+    }
   } finally {
     lock.releaseLock();
   }
