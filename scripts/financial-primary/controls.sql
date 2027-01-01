@@ -13,7 +13,7 @@ revoke all on private.preview_control, private.preview_readiness from public,ano
 alter function private.preview_financial_write(uuid,jsonb) rename to preview_apply;
 revoke all on function private.preview_apply(uuid,jsonb) from public,anon,authenticated,service_role;
 
-create function private.preview_handoff(expected bigint, destination text, reconciled_seq bigint)
+create function private.preview_handoff(expected bigint, destination text, reconciled_seq bigint, backup_row text[])
 returns bigint language plpgsql security invoker set search_path='' as $$
 declare
   current_state private.preview_control;
@@ -40,6 +40,19 @@ begin
        or audit.pending_backups<>0 or audit.backup_matches is not true or audit.active_plans<>1 then
       raise exception 'reconciliation required';
     end if;
+    -- Rebuild the exact RAW A:Z row written by backup.mjs. PostgreSQL's
+    -- base64 encoder wraps lines, while Node writes unwrapped chunks.
+    if not exists (
+      with encoded as (
+        select seq::text as id,
+          to_char(created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as stamp,
+          replace(encode(convert_to(snapshot::text,'UTF8'),'base64'),chr(10),'') as body
+        from private.financial_journal where seq=reconciled_seq and delivered_at is not null
+      )
+      select from encoded where length(body) between 1 and 920000
+        and backup_row = array[id,stamp,((length(body)+39999)/40000)::text] ||
+          array(select substr(body,pos,40000) from generate_series(1,length(body),40000) pos order by pos)
+    ) then raise exception 'backup readback mismatch'; end if;
     if destination='primary' and not exists (
       select from private.preview_selection b join public.trips t on t.id=b.trip_id and t.version=b.trip_version
       join public.rentals r on r.id=b.rental_id and r.trip_id=t.id and r.version=b.rental_version
@@ -50,7 +63,7 @@ begin
   update private.preview_control set authority=destination,epoch=epoch+1;
   return current_state.epoch+1;
 end $$;
-revoke all on function private.preview_handoff(bigint,text,bigint) from public,anon,authenticated,service_role;
+revoke all on function private.preview_handoff(bigint,text,bigint,text[]) from public,anon,authenticated,service_role;
 
 create function private.preview_financial_write(expected bigint, req uuid, cmd jsonb)
 returns jsonb language plpgsql security invoker set search_path='' as $$
